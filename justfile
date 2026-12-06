@@ -37,9 +37,22 @@ dev := "nix develop --command"
 # `x=$(step ...)` captures only COMMAND's stdout. COMMAND may be a shell
 # function, for a step that is a loop. `enter` defines `step` too; a recipe
 # that does not enter the dev shell defines it with the line `{{ step }}`.
-step := 'step() { local label=$1 s=0; shift; printf "\n\033[1;36m▶️  Commencing: %s\033[0m\n" "$label" >&2; "$@" || s=$?; if [ $s -eq 0 ]; then printf "\033[1;32m✅ Succeeded: %s (exit 0)\033[0m\n" "$label" >&2; else printf "\033[1;31m❌ Failed: %s (exit %d)\033[0m\n" "$label" "$s" >&2; fi; return $s; }'
+step := '''
+  step() {
+    local label=$1 s=0
+    shift
+    printf "\n\033[1;36m▶️  commencing: %s\033[0m\n" "$label" >&2
+    "$@" || s=$?
+    if [ $s -eq 0 ]; then
+      printf "\033[1;32m✅ succeeded: %s (exit 0)\033[0m\n" "$label" >&2
+    else
+      printf "\033[1;31m❌ failed: %s (exit %d)\033[0m\n" "$label" "$s" >&2
+    fi
+    return $s
+  }
+'''
 
-enter := step + '; [ -n "${IN_NIX_SHELL:-}" ] || exec ' + dev + ' bash -euo pipefail "$0" "$@"'
+enter := step + '[ -n "${IN_NIX_SHELL:-}" ] || exec ' + dev + ' bash -euo pipefail "$0" "$@"'
 
 # The sources of one language: tracked files plus new ones git does not
 # ignore, minus tracked files deleted from disk but not yet staged. So a new
