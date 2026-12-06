@@ -41,7 +41,7 @@ step := '''
   step() {
     local label=$1 s=0
     shift
-    printf "\n\033[1;36m▶️  commencing: %s\033[0m\n" "$label" >&2
+    printf "\n\033[1;36m▶️ commencing: %s\033[0m\n" "$label" >&2
     "$@" || s=$?
     if [ $s -eq 0 ]; then
       printf "\033[1;32m✅ succeeded: %s (exit 0)\033[0m\n" "$label" >&2
