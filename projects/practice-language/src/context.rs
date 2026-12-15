@@ -860,7 +860,6 @@ fn find_conflicting_tense_cue(tense: TenseMood, tokens: &[String]) -> Option<Str
         TenseMood::PtImperativoAfirmativo => {
             find_first_token_phrase(tokens, PT_COMPLETED_PAST_CUES)
                 .or_else(|| find_first_token_phrase(tokens, PT_HABITUAL_PAST_CUES))
-                .or_else(|| find_pt_future_cue(tokens))
         },
         TenseMood::EsPresenteIndicativo => find_first_token_phrase(tokens, ES_COMPLETED_PAST_CUES)
             .or_else(|| find_first_token_phrase(tokens, ES_HABITUAL_PAST_CUES))
@@ -887,7 +886,6 @@ fn find_conflicting_tense_cue(tense: TenseMood, tokens: &[String]) -> Option<Str
         TenseMood::EsImperativoAfirmativo => {
             find_first_token_phrase(tokens, ES_COMPLETED_PAST_CUES)
                 .or_else(|| find_first_token_phrase(tokens, ES_HABITUAL_PAST_CUES))
-                .or_else(|| find_es_future_cue(tokens))
         },
     }
 }
@@ -2182,7 +2180,7 @@ mod tests {
             }) if cue == "amanhã"
         ));
 
-        // `para mañana` as a deadline phrase in an imperative must still pass.
+        // Both deadline `para mañana` and standalone `mañana` / `amanhã` are valid in imperatives.
         let imperative_deadline = ContextQuestionSpec {
             language: Language::SpanishEs,
             infinitive: Infinitive::new("preparar").unwrap(),
@@ -2194,6 +2192,49 @@ mod tests {
             answer_override: None,
         };
         assert!(v.verify_one(&imperative_deadline).is_ok());
+
+        let es_imperative_tomorrow = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("preparar").unwrap(),
+            tense: TenseMood::EsImperativoAfirmativo,
+            person: PersonNumber::ThirdSingular,
+            cefr_level: CefrLevel::A2,
+            sentence_before: "Señor Martínez, por favor, ".into(),
+            sentence_after: " los documentos mañana.".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&es_imperative_tomorrow).is_ok());
+
+        let pt_imperative_tomorrow = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("falar").unwrap(),
+            tense: TenseMood::PtImperativoAfirmativo,
+            person: PersonNumber::SecondSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Ana, por favor, ".into(),
+            sentence_after: " comigo amanhã!".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&pt_imperative_tomorrow).is_ok());
+
+        // Completed-past cues still conflict with imperatives.
+        let es_imperative_past = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("preparar").unwrap(),
+            tense: TenseMood::EsImperativoAfirmativo,
+            person: PersonNumber::ThirdSingular,
+            cefr_level: CefrLevel::A2,
+            sentence_before: "Señor Martínez, por favor, ".into(),
+            sentence_after: " los documentos ayer.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&es_imperative_past),
+            Err(ContextVerificationError::ConflictingTenseCue {
+                tense: TenseMood::EsImperativoAfirmativo,
+                ref cue,
+            }) if cue == "ayer"
+        ));
     }
 
     #[test]
