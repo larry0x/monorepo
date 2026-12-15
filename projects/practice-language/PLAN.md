@@ -24,7 +24,7 @@ This is a living document tracking the implementation roadmap, per-phase accepta
 
 ### Phase 1 — Ground-Truth Dataset Pipeline and Database Core (`PR 1`)
 
-- **Status:** In progress
+- **Status:** Done (PR #22)
 - **Deliverables:**
   - Clean-room Apache-2.0 morphological conjugator and curated CEFR (Common European Framework of Reference for Languages) A1–A2 verb inventories anchored on _Referencial Camões PLE (Português Língua Estrangeira)_ and _PCIC (Plan Curricular del Instituto Cervantes)_ (verified offline against Paralex _VeLePor_ 2.0.2 / _VeLeSpa_, which are phonemic-only without `orth_form`, and against UniMorph `por` / `spa`), composing Spanish multi-word tenses (_estar + gerundio_, _pretérito perfecto compuesto_), including reflexive verbs, excluding _vós_, _vosotros_ / _vosotras_, 1st-person plural imperative, and Portuguese mesoclisis, running the deterministic slot-level regularity classifier, and supporting JSON export (`export-dataset`) and SQLite seeding (`seed-db`).
   - No upstream dataset files are redistributed in the repository in Phase 1, so `NOTICE` requires no third-party entries yet.
