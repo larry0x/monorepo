@@ -1,3 +1,5 @@
+pub mod assets;
+pub mod config;
 pub mod context;
 pub mod dataset;
 pub mod db;
@@ -6,3 +8,6 @@ pub mod grader;
 pub mod migrations;
 pub mod morphology;
 pub mod paths;
+pub mod prng;
+pub mod quiz;
+pub mod server;

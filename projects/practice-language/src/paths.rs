@@ -92,6 +92,32 @@ impl PathArgs {
     pub fn resolve_database_file(&self) -> Result<PathBuf, PathError> {
         self.data.resolve_database_file()
     }
+
+    /// Resolves only the configuration file path without requiring data
+    /// directory settings.
+    pub fn resolve_config_file(&self) -> Result<PathBuf, PathError> {
+        resolve_config_file(
+            self.config.as_deref(),
+            self.xdg_config_home.as_deref(),
+            self.data.home.as_deref(),
+        )
+    }
+}
+
+/// Pure-function XDG configuration file path resolver:
+/// `${XDG_CONFIG_HOME:-$HOME/.config}/practice-language/config.toml`.
+pub fn resolve_config_file(
+    config_override: Option<&Path>,
+    xdg_config_home: Option<&str>,
+    home: Option<&str>,
+) -> Result<PathBuf, PathError> {
+    match config_override {
+        Some(path) => Ok(path.to_path_buf()),
+        None => {
+            let base = resolve_xdg_base(xdg_config_home, home, ".config", "XDG_CONFIG_HOME")?;
+            Ok(base.join(APP_DIR_NAME).join(CONFIG_FILE_NAME))
+        },
+    }
 }
 
 /// Pure-function XDG data directory resolver:
@@ -139,14 +165,7 @@ pub fn resolve_paths(
     xdg_data_home: Option<&str>,
     home: Option<&str>,
 ) -> Result<AppPaths, PathError> {
-    let config_file = match config_override {
-        Some(path) => path.to_path_buf(),
-        None => {
-            let base = resolve_xdg_base(xdg_config_home, home, ".config", "XDG_CONFIG_HOME")?;
-            base.join(APP_DIR_NAME).join(CONFIG_FILE_NAME)
-        },
-    };
-
+    let config_file = resolve_config_file(config_override, xdg_config_home, home)?;
     let data_dir = resolve_data_dir(data_dir_override, xdg_data_home, home)?;
     let database_file = data_dir.join(DB_FILE_NAME);
     Ok(AppPaths {

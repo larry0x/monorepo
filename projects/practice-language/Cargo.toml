@@ -17,14 +17,24 @@ name = "dataset-builder"
 path = "src/bin/dataset_builder.rs"
 
 [dependencies]
+axum                  = { workspace = true, features = ["http1", "json", "matched-path", "query", "tokio"] }
 clap                  = { workspace = true, features = ["derive", "env", "error-context", "help", "std", "suggestions", "usage"] }
+getrandom             = { workspace = true }
+hex                   = { workspace = true, features = ["alloc"] }
 rusqlite              = { workspace = true, features = ["bundled"] }
 sea-query             = { workspace = true, features = ["backend-sqlite"] }
 serde                 = { workspace = true, features = ["derive", "std"] }
 serde_json            = { workspace = true, features = ["std"] }
 sha2                  = { workspace = true }
 thiserror             = { workspace = true, features = ["std"] }
+tokio                 = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal"] }
+toml                  = { workspace = true, features = ["parse", "serde"] }
+tower-http            = { workspace = true, features = ["compression-gzip"] }
+tracing               = { workspace = true, features = ["std"] }
+tracing-subscriber    = { workspace = true, features = ["env-filter", "fmt", "std"] }
 unicode-normalization = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
-tempfile = { workspace = true, features = ["getrandom"] }
+http-body-util = { workspace = true }
+tempfile       = { workspace = true, features = ["getrandom"] }
+tower          = { workspace = true, features = ["util"] }

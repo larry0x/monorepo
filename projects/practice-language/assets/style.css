@@ -1,0 +1,15 @@
+/* Base stylesheet placeholder; full Phase 4 visual styling is authored in Phase 4. */
+html {
+  scrollbar-gutter: stable;
+}
+
+body {
+  margin: 0 auto;
+  padding: 1rem;
+  max-width: 760px;
+  background-color: #ffffee;
+  color: #000000;
+  font-family: monospace;
+  font-size: 1rem;
+  line-height: 1.5;
+}

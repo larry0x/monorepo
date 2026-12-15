@@ -1,6 +1,7 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use thiserror::Error;
 
 use crate::context::VerifiedContextQuestion;
@@ -10,6 +11,7 @@ use crate::domain::{
 };
 use crate::migrations::{self, MigrationError};
 use crate::morphology::GeneratedVerb;
+use crate::quiz::QuestionRecord;
 
 /// Errors raised by database operations.
 #[derive(Debug, Error)]
@@ -60,7 +62,6 @@ impl Database {
 
     /// Opens an in-memory SQLite database with foreign keys enabled and runs
     /// pending migrations.
-    #[cfg(test)]
     pub fn open_in_memory() -> Result<Self, DbError> {
         let mut conn = Connection::open_in_memory()?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
@@ -175,8 +176,6 @@ impl Database {
         &mut self,
         questions: &[VerifiedContextQuestion],
     ) -> Result<ReferenceCounts, DbError> {
-        use rusqlite::OptionalExtension;
-
         let tx = self.conn.transaction()?;
         tx.execute_batch(
             "CREATE TEMP TABLE IF NOT EXISTS _seeded_context_questions (id INTEGER PRIMARY KEY);
@@ -275,6 +274,12 @@ impl Database {
         })
     }
 
+    /// Returns the cumulative number of rows inserted, updated, or deleted on
+    /// this SQLite connection since it was opened.
+    pub fn total_changes(&self) -> u64 {
+        self.conn.total_changes()
+    }
+
     /// Returns true if `PRAGMA foreign_key_check` reports zero violations.
     pub fn foreign_key_check_ok(&self) -> Result<bool, DbError> {
         let mut stmt = self.conn.prepare("PRAGMA foreign_key_check")?;
@@ -330,6 +335,113 @@ impl Database {
         Ok(())
     }
 
+    /// Loads all active questions matching `(language, mode)` with
+    /// `cefr_level <= cefr_max`, ordered canonically by `questions.id`.
+    ///
+    /// Uses `COALESCE(questions.answer_override, conjugations.form)` as the
+    /// canonical expected answer so European Portuguese proclisis overrides
+    /// are applied transparently. Performs zero database writes.
+    pub fn load_active_questions(
+        &self,
+        language: Language,
+        mode: QuestionMode,
+        cefr_max: CefrLevel,
+    ) -> Result<Vec<QuestionRecord>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT
+                 q.id,
+                 v.language_id,
+                 v.infinitive,
+                 c.tense_mood_id,
+                 c.person_number_id,
+                 c.verb_category_id,
+                 q.mode,
+                 q.cefr_level,
+                 q.sentence_before,
+                 q.sentence_after,
+                 COALESCE(q.answer_override, c.form) AS expected_answer,
+                 q.active
+             FROM questions q
+             JOIN conjugations c ON c.id = q.conjugation_id
+             JOIN verbs v ON v.id = c.verb_id
+             WHERE q.active = 1
+               AND v.language_id = ?1
+               AND q.mode = ?2
+               AND q.cefr_level <= ?3
+             ORDER BY q.id ASC",
+        )?;
+        let mut rows = stmt.query(params![language.id(), mode.id(), cefr_max.id()])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(row_to_question_record(row)?);
+        }
+        Ok(out)
+    }
+
+    /// Loads a single active question by its [`QuestionId`]. Performs zero
+    /// database writes.
+    pub fn load_active_question_by_id(
+        &self,
+        id: QuestionId,
+    ) -> Result<Option<QuestionRecord>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT
+                 q.id,
+                 v.language_id,
+                 v.infinitive,
+                 c.tense_mood_id,
+                 c.person_number_id,
+                 c.verb_category_id,
+                 q.mode,
+                 q.cefr_level,
+                 q.sentence_before,
+                 q.sentence_after,
+                 COALESCE(q.answer_override, c.form) AS expected_answer,
+                 q.active
+             FROM questions q
+             JOIN conjugations c ON c.id = q.conjugation_id
+             JOIN verbs v ON v.id = c.verb_id
+             WHERE q.id = ?1
+               AND q.active = 1",
+        )?;
+        let mut rows = stmt.query(params![id.get()])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(row_to_question_record(row)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Counts active questions per `(TenseMood, VerbCategory)` matrix cell for
+    /// `(language, mode)` within the cumulative `cefr_max` ceiling. Performs
+    /// zero database writes.
+    pub fn count_matrix_availability(
+        &self,
+        language: Language,
+        mode: QuestionMode,
+        cefr_max: CefrLevel,
+    ) -> Result<BTreeMap<(TenseMood, VerbCategory), usize>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.tense_mood_id, c.verb_category_id, COUNT(*)
+             FROM questions q
+             JOIN conjugations c ON c.id = q.conjugation_id
+             JOIN verbs v ON v.id = c.verb_id
+             WHERE q.active = 1
+               AND v.language_id = ?1
+               AND q.mode = ?2
+               AND q.cefr_level <= ?3
+             GROUP BY c.tense_mood_id, c.verb_category_id",
+        )?;
+        let mut rows = stmt.query(params![language.id(), mode.id(), cefr_max.id()])?;
+        let mut counts = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let tense = TenseMood::from_id(row.get(0)?)?;
+            let category = VerbCategory::from_id(row.get(1)?)?;
+            let n: i64 = row.get(2)?;
+            counts.insert((tense, category), usize::try_from(n).unwrap_or(0));
+        }
+        Ok(counts)
+    }
+
     /// Looks up a seeded conjugation slot by `(language, infinitive, tense, person)`.
     #[cfg(test)]
     pub fn find_conjugation(
@@ -339,7 +451,6 @@ impl Database {
         tense: TenseMood,
         person: PersonNumber,
     ) -> Result<Option<(VerbCategory, ConjugatedForm)>, DbError> {
-        use rusqlite::OptionalExtension;
         let row: Option<(i64, String)> = self
             .conn
             .query_row(
@@ -363,6 +474,38 @@ impl Database {
             None => Ok(None),
         }
     }
+}
+
+fn row_to_question_record(row: &Row<'_>) -> Result<QuestionRecord, DbError> {
+    let id = QuestionId::new(row.get(0)?)?;
+    let language = Language::from_id(row.get(1)?)?;
+    let inf_str: String = row.get(2)?;
+    let infinitive = Infinitive::new(&inf_str)?;
+    let tense = TenseMood::from_id(row.get(3)?)?;
+    let person = PersonNumber::from_id(row.get(4)?)?;
+    let category = VerbCategory::from_id(row.get(5)?)?;
+    let mode = QuestionMode::from_id(row.get(6)?)?;
+    let cefr_level = CefrLevel::from_id(row.get(7)?)?;
+    let sentence_before: Option<String> = row.get(8)?;
+    let sentence_after: Option<String> = row.get(9)?;
+    let expected_str: String = row.get(10)?;
+    let expected_answer = ConjugatedForm::new(&expected_str)?;
+    let active_flag: i64 = row.get(11)?;
+
+    Ok(QuestionRecord {
+        id,
+        language,
+        infinitive,
+        tense,
+        person,
+        category,
+        mode,
+        cefr_level,
+        sentence_before,
+        sentence_after,
+        expected_answer,
+        active: active_flag != 0,
+    })
 }
 
 #[cfg(test)]
@@ -530,5 +673,60 @@ mod tests {
             .unwrap();
         assert_eq!(total_mode1, 2);
         assert!(db.foreign_key_check_ok().unwrap());
+    }
+
+    #[test]
+    fn load_active_questions_uses_proclisis_override_and_counts_matrix() {
+        use crate::context::{ContextQuestionSpec, ContextVerifier};
+        use crate::dataset;
+
+        let verbs = dataset::build_ground_truth();
+        let verifier = ContextVerifier::new(&verbs);
+        let proclisis = verifier
+            .verify_one(&ContextQuestionSpec {
+                language: Language::PortuguesePt,
+                infinitive: Infinitive::new("levantar-se").unwrap(),
+                tense: TenseMood::PtPresenteIndicativo,
+                person: PersonNumber::FirstPlural,
+                cefr_level: CefrLevel::A1,
+                sentence_before: "Aos domingos nós nunca ".into(),
+                sentence_after: " cedo.".into(),
+                answer_override: Some(ConjugatedForm::new("nos levantamos").unwrap()),
+            })
+            .unwrap();
+
+        let mut db = Database::open_in_memory().unwrap();
+        db.seed_ground_truth(&verbs).unwrap();
+        db.seed_context_questions(&[proclisis]).unwrap();
+
+        let loaded = db
+            .load_active_questions(
+                Language::PortuguesePt,
+                QuestionMode::WithContext,
+                CefrLevel::A1,
+            )
+            .unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].expected_answer.as_str(), "nos levantamos");
+        assert_eq!(
+            db.load_active_question_by_id(loaded[0].id)
+                .unwrap()
+                .unwrap()
+                .expected_answer
+                .as_str(),
+            "nos levantamos"
+        );
+
+        let counts = db
+            .count_matrix_availability(
+                Language::PortuguesePt,
+                QuestionMode::WithContext,
+                CefrLevel::A1,
+            )
+            .unwrap();
+        assert_eq!(
+            counts.get(&(TenseMood::PtPresenteIndicativo, VerbCategory::RegularAr)),
+            Some(&1)
+        );
     }
 }
