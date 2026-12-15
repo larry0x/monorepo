@@ -6,3 +6,15 @@ description = "Web application for practicing verb conjugations"
 repository  = "https://github.com/larry0x/monorepo/tree/main/projects/practice-language"
 license     = "Apache-2.0"
 publish     = false
+
+[dependencies]
+rusqlite              = { workspace = true, features = ["bundled"] }
+sea-query             = { workspace = true, features = ["backend-sqlite"] }
+serde                 = { workspace = true, features = ["derive", "std"] }
+serde_json            = { workspace = true, features = ["std"] }
+sha2                  = { workspace = true }
+thiserror             = { workspace = true, features = ["std"] }
+unicode-normalization = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+tempfile = { workspace = true, features = ["getrandom"] }
