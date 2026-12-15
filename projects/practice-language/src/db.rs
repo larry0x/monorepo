@@ -91,8 +91,7 @@ impl Database {
                 "INSERT INTO questions (conjugation_id, mode, cefr_level, active)
                  VALUES (?1, 0, ?2, 1)
                  ON CONFLICT(conjugation_id) WHERE mode = 0 DO UPDATE SET
-                     cefr_level = excluded.cefr_level,
-                     active     = 1",
+                     cefr_level = excluded.cefr_level",
             )?;
 
             for verb in verbs {
@@ -235,5 +234,60 @@ impl Database {
             ))),
             None => Ok(None),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::morphology::portuguese::{self, PtPattern, PtVerbSpec};
+
+    fn sample_pt_verb(infinitive: &'static str) -> GeneratedVerb {
+        portuguese::generate_verb(PtVerbSpec {
+            infinitive,
+            cefr_level: CefrLevel::A1,
+            is_reflexive: false,
+            is_impersonal: false,
+            pattern: PtPattern::Regular,
+        })
+    }
+
+    #[test]
+    fn reseeding_preserves_manually_retired_questions() {
+        let verbs = vec![sample_pt_verb("falar")];
+        let mut db = Database::open_in_memory().unwrap();
+        let initial = db.seed_ground_truth(&verbs).unwrap();
+        assert!(initial.without_context_questions > 0);
+
+        let retired_id: i64 = db
+            .conn
+            .query_row(
+                "SELECT id FROM questions WHERE mode = 0 ORDER BY id LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        db.conn
+            .execute(
+                "UPDATE questions SET active = 0 WHERE id = ?1",
+                params![retired_id],
+            )
+            .unwrap();
+
+        let after = db.seed_ground_truth(&verbs).unwrap();
+        assert_eq!(
+            after.without_context_questions,
+            initial.without_context_questions - 1
+        );
+
+        let active: i64 = db
+            .conn
+            .query_row(
+                "SELECT active FROM questions WHERE id = ?1",
+                params![retired_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(active, 0);
     }
 }
