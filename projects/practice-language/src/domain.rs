@@ -30,6 +30,14 @@ pub enum DomainError {
         language: Language,
         tense: TenseMood,
     },
+    #[error("unknown language slug: {0}")]
+    UnknownLanguageSlug(String),
+    #[error("unsupported session length {0}; expected 20, 50, or 100")]
+    InvalidSessionLength(usize),
+    #[error("at least one tense-mood and verb-category entry must be selected")]
+    EmptyCategorySelection,
+    #[error("invalid category selection bitmask {mask:#x} for language {language:?}")]
+    InvalidCategoryMask { language: Language, mask: u64 },
 }
 
 /// Supported practice languages.
@@ -62,6 +70,35 @@ impl Language {
         match self {
             Self::PortuguesePt => "pt-PT",
             Self::SpanishEs => "es-ES",
+        }
+    }
+
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::PortuguesePt => "pt-pt",
+            Self::SpanishEs => "es-es",
+        }
+    }
+
+    pub fn from_slug(slug: &str) -> Result<Self, DomainError> {
+        match slug {
+            "pt-pt" | "portuguese-pt" => Ok(Self::PortuguesePt),
+            "es-es" | "spanish-es" => Ok(Self::SpanishEs),
+            other => Err(DomainError::UnknownLanguageSlug(other.to_owned())),
+        }
+    }
+
+    pub const fn native_name(self) -> &'static str {
+        match self {
+            Self::PortuguesePt => "Português europeu",
+            Self::SpanishEs => "Español de España",
+        }
+    }
+
+    pub const fn accent_characters(self) -> &'static [char] {
+        match self {
+            Self::PortuguesePt => &['á', 'à', 'â', 'ã', 'ç', 'é', 'ê', 'í', 'ó', 'ô', 'õ', 'ú'],
+            Self::SpanishEs => &['á', 'é', 'í', 'ñ', 'ó', 'ú', 'ü'],
         }
     }
 
@@ -426,6 +463,16 @@ impl VerbCategory {
             other => Err(DomainError::UnknownVerbCategory(other)),
         }
     }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::RegularAr => "-ar",
+            Self::RegularEr => "-er",
+            Self::RegularIr => "-ir",
+            Self::RecurringIrregular => "Recurring irregular",
+            Self::NonRecurringIrregular => "Non-recurring irregular",
+        }
+    }
 }
 
 /// Quiz question presentation mode.
@@ -608,6 +655,138 @@ impl Seed {
     }
 }
 
+/// Allowed preset session lengths (`20`, `50`, or `100` questions).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SessionLength {
+    Short = 20,
+    Medium = 50,
+    Long = 100,
+}
+
+impl SessionLength {
+    pub const ALL: [Self; 3] = [Self::Short, Self::Medium, Self::Long];
+
+    pub const fn count(self) -> usize {
+        self as usize
+    }
+
+    pub fn from_count(count: usize) -> Result<Self, DomainError> {
+        match count {
+            20 => Ok(Self::Short),
+            50 => Ok(Self::Medium),
+            100 => Ok(Self::Long),
+            other => Err(DomainError::InvalidSessionLength(other)),
+        }
+    }
+}
+
+impl Serialize for SessionLength {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u64(self.count() as u64)
+    }
+}
+
+impl<'de> Deserialize<'de> for SessionLength {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let count = usize::deserialize(deserializer)?;
+        Self::from_count(count).map_err(serde::de::Error::custom)
+    }
+}
+
+/// A single entry in the conjugation matrix (`tense_mood` x `verb_category`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct CategoryCell {
+    pub tense: TenseMood,
+    pub category: VerbCategory,
+}
+
+/// Validated non-empty set of `(TenseMood, VerbCategory)` matrix entries for a
+/// specific [`Language`], encoded compactly as a canonical 64-bit mask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CategorySelection {
+    language: Language,
+    mask: u64,
+}
+
+impl CategorySelection {
+    fn valid_mask_for(language: Language) -> u64 {
+        let total_bits = language.tenses().len() * VerbCategory::ALL.len();
+        debug_assert!(total_bits < 64);
+        (1u64 << total_bits) - 1
+    }
+
+    fn bit_index(language: Language, tense: TenseMood, category: VerbCategory) -> Option<u32> {
+        let row = language.tenses().iter().position(|&t| t == tense)?;
+        let col = VerbCategory::ALL.iter().position(|&c| c == category)?;
+        Some((row * VerbCategory::ALL.len() + col) as u32)
+    }
+
+    /// Constructs a validated selection from explicit `(TenseMood, VerbCategory)`
+    /// matrix entries, rejecting empty selections and tense-language mismatches.
+    pub fn new(language: Language, cells: &[CategoryCell]) -> Result<Self, DomainError> {
+        let mut mask = 0u64;
+        for cell in cells {
+            let bit = Self::bit_index(language, cell.tense, cell.category).ok_or(
+                DomainError::TenseLanguageMismatch {
+                    language,
+                    tense: cell.tense,
+                },
+            )?;
+            mask |= 1u64 << bit;
+        }
+        if mask == 0 {
+            return Err(DomainError::EmptyCategorySelection);
+        }
+        Ok(Self { language, mask })
+    }
+
+    /// Constructs a selection containing every tense-mood and verb-category
+    /// entry for `language`.
+    pub fn all_for(language: Language) -> Self {
+        Self {
+            language,
+            mask: Self::valid_mask_for(language),
+        }
+    }
+
+    /// Constructs a validated selection from a canonical 64-bit bitmask.
+    pub fn from_mask(language: Language, mask: u64) -> Result<Self, DomainError> {
+        if mask == 0 {
+            return Err(DomainError::EmptyCategorySelection);
+        }
+        let allowed = Self::valid_mask_for(language);
+        if (mask & !allowed) != 0 {
+            return Err(DomainError::InvalidCategoryMask { language, mask });
+        }
+        Ok(Self { language, mask })
+    }
+
+    pub const fn language(&self) -> Language {
+        self.language
+    }
+
+    pub const fn mask(&self) -> u64 {
+        self.mask
+    }
+
+    pub fn contains(&self, tense: TenseMood, category: VerbCategory) -> bool {
+        Self::bit_index(self.language, tense, category)
+            .is_some_and(|bit| (self.mask & (1u64 << bit)) != 0)
+    }
+
+    pub fn cells(&self) -> Vec<CategoryCell> {
+        let mut out = Vec::new();
+        for &tense in self.language.tenses() {
+            for &category in &VerbCategory::ALL {
+                if self.contains(tense, category) {
+                    out.push(CategoryCell { tense, category });
+                }
+            }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -715,5 +894,58 @@ mod tests {
             Seed::parse_optional("lisboa"),
             Seed::parse_optional("madrid")
         );
+    }
+
+    #[test]
+    fn session_length_accepts_only_presets() {
+        assert_eq!(SessionLength::from_count(20), Ok(SessionLength::Short));
+        assert_eq!(SessionLength::from_count(50), Ok(SessionLength::Medium));
+        assert_eq!(SessionLength::from_count(100), Ok(SessionLength::Long));
+        assert!(SessionLength::from_count(10).is_err());
+        assert!(serde_json::from_str::<SessionLength>("20").is_ok());
+        assert!(serde_json::from_str::<SessionLength>("25").is_err());
+        assert_eq!(serde_json::to_string(&SessionLength::Medium).unwrap(), "50");
+    }
+
+    #[test]
+    fn category_selection_validates_language_and_mask_roundtrip() {
+        assert!(CategorySelection::new(Language::PortuguesePt, &[]).is_err());
+        assert!(
+            CategorySelection::new(
+                Language::PortuguesePt,
+                &[CategoryCell {
+                    tense: TenseMood::EsPresenteIndicativo,
+                    category: VerbCategory::RegularAr,
+                }],
+            )
+            .is_err()
+        );
+        assert!(CategorySelection::from_mask(Language::PortuguesePt, 0).is_err());
+        assert!(CategorySelection::from_mask(Language::PortuguesePt, 1u64 << 60).is_err());
+
+        let sel = CategorySelection::new(
+            Language::PortuguesePt,
+            &[
+                CategoryCell {
+                    tense: TenseMood::PtPreteritoPerfeitoSimples,
+                    category: VerbCategory::RecurringIrregular,
+                },
+                CategoryCell {
+                    tense: TenseMood::PtPresenteIndicativo,
+                    category: VerbCategory::RegularAr,
+                },
+            ],
+        )
+        .unwrap();
+        let roundtrip = CategorySelection::from_mask(Language::PortuguesePt, sel.mask()).unwrap();
+        assert_eq!(sel, roundtrip);
+        assert!(sel.contains(
+            TenseMood::PtPreteritoPerfeitoSimples,
+            VerbCategory::RecurringIrregular
+        ));
+        assert!(!sel.contains(
+            TenseMood::PtPreteritoPerfeitoSimples,
+            VerbCategory::RegularAr
+        ));
     }
 }

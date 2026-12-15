@@ -37,7 +37,7 @@ This is a living document tracking the implementation roadmap, per-phase accepta
 
 ### Phase 2 — With-Context Question Pipeline, Offline Dataset Builder, and XDG Paths (`PR 2`)
 
-- **Status:** Done
+- **Status:** Done (PR #23)
 - **Deliverables:**
   - Four-stage automated verification pipeline (`src/context.rs`, `src/context/vocab.rs`) for A1–A2 European Portuguese and European Spanish fill-in-the-blank sentences (ground-truth check with European Portuguese proclisis `answer_override` and mesoclisis rejection, regional dialect filter, CEFR vocabulary ceiling check, and temporal/person cue unambiguity check).
   - Separate offline `dataset-builder` binary (`src/bin/dataset_builder.rs`) populating ground truth (`populate-ground-truth`) and verifying/importing external with-context question files (`verify-context`, `import-context`) directly into the single SQLite database (`practice-language.sqlite3`), keeping the runtime server binary (`src/bin/practice_language.rs`) free of embedded dataset bytes and seeding logic, and keeping the production database out of Git.
@@ -51,7 +51,7 @@ This is a living document tracking the implementation roadmap, per-phase accepta
 
 ### Phase 3 — Deterministic Quiz Engine and HTTP Server (`PR 3`)
 
-- **Status:** Pending
+- **Status:** Done
 - **Deliverables:**
   - Pure-function quiz generator using a self-contained deterministic PRNG (Pseudorandom Number Generator) (`SplitMix64` / `Xoshiro256++`): filters `questions` by Options 1 through 4 (cumulative CEFR ceiling and slot-level category selection), refuses to start with a clear error when fewer matching questions exist than the requested session length (`20`, `50`, `100`), and draws a duplicate-free sequence determined solely by `(options, seed)`.
   - Pure-function session grader computing per-question results and summary scores.
