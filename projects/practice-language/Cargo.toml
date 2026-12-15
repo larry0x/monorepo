@@ -8,6 +8,14 @@ license     = "Apache-2.0"
 publish     = false
 default-run = "practice-language"
 
+[[bin]]
+name = "practice-language"
+path = "src/bin/practice_language.rs"
+
+[[bin]]
+name = "dataset-builder"
+path = "src/bin/dataset_builder.rs"
+
 [dependencies]
 rusqlite              = { workspace = true, features = ["bundled"] }
 sea-query             = { workspace = true, features = ["backend-sqlite"] }
