@@ -207,6 +207,8 @@
     let matrixState = "ready";
     let matrixLoadedKey = "";
     let matrixLastPreserve = false;
+    let quizSessionId = 0;
+    let quizAbortController = null;
     let busy = false;
 
     function getSelectedLanguage() {
@@ -599,10 +601,33 @@
       showView("summary");
     }
 
+    function beginQuizRequest() {
+      if (quizAbortController) {
+        quizAbortController.abort();
+      }
+      quizAbortController =
+        typeof AbortController === "function" ? new AbortController() : null;
+      return quizAbortController ? quizAbortController.signal : undefined;
+    }
+
+    function cancelActiveQuiz() {
+      quizSessionId += 1;
+      if (quizAbortController) {
+        quizAbortController.abort();
+        quizAbortController = null;
+      }
+      busy = false;
+      quizActionBtn.disabled = false;
+      activeController = null;
+      syncStartAvailability();
+    }
+
     async function startQuizWithOptions(requestPayload) {
       if (busy) {
         return;
       }
+      const sessionId = ++quizSessionId;
+      const signal = beginQuizRequest();
       busy = true;
       startBtn.disabled = true;
       showConfigError("");
@@ -612,8 +637,15 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(requestPayload),
+          signal,
         });
+        if (sessionId !== quizSessionId) {
+          return;
+        }
         const payload = await resp.json();
+        if (sessionId !== quizSessionId) {
+          return;
+        }
         if (!resp.ok) {
           showConfigError(payload.error || "Unable to start quiz.");
           return;
@@ -632,10 +664,15 @@
         showView("quiz");
         renderCurrentQuestion();
       } catch (_err) {
-        showConfigError("Network error while starting quiz.");
+        if (sessionId === quizSessionId) {
+          showConfigError("Network error while starting quiz.");
+        }
       } finally {
-        busy = false;
-        syncStartAvailability();
+        if (sessionId === quizSessionId) {
+          quizAbortController = null;
+          busy = false;
+          syncStartAvailability();
+        }
       }
     }
 
@@ -643,6 +680,8 @@
       if (busy || !activeController || !activeRequestOptions) {
         return;
       }
+      const sessionId = quizSessionId;
+      const signal = beginQuizRequest();
       busy = true;
       quizActionBtn.disabled = true;
       showQuizError("");
@@ -657,8 +696,15 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(gradePayload),
+          signal,
         });
+        if (sessionId !== quizSessionId) {
+          return;
+        }
         const summary = await resp.json();
+        if (sessionId !== quizSessionId) {
+          return;
+        }
         if (!resp.ok) {
           showQuizError(summary.error || "Unable to grade completed quiz.");
           quizActionBtn.textContent = "Retry grading →";
@@ -667,14 +713,19 @@
         }
         renderSummary(summary);
       } catch (_err) {
-        showQuizError("Network error while grading quiz.");
-        quizActionBtn.textContent = "Retry grading →";
-        shouldFocusRetry = true;
+        if (sessionId === quizSessionId) {
+          showQuizError("Network error while grading quiz.");
+          quizActionBtn.textContent = "Retry grading →";
+          shouldFocusRetry = true;
+        }
       } finally {
-        busy = false;
-        quizActionBtn.disabled = false;
-        if (shouldFocusRetry) {
-          quizActionBtn.focus();
+        if (sessionId === quizSessionId) {
+          quizAbortController = null;
+          busy = false;
+          quizActionBtn.disabled = false;
+          if (shouldFocusRetry) {
+            quizActionBtn.focus();
+          }
         }
       }
     }
@@ -705,6 +756,8 @@
         return;
       }
       const submitted = quizAnswerInput.value;
+      const sessionId = quizSessionId;
+      const signal = beginQuizRequest();
       busy = true;
       quizActionBtn.disabled = true;
       showQuizError("");
@@ -719,8 +772,15 @@
             answer: submitted,
             ignore_accents: activeController.quiz.ignore_accents,
           }),
+          signal,
         });
+        if (sessionId !== quizSessionId) {
+          return;
+        }
         const result = await resp.json();
+        if (sessionId !== quizSessionId) {
+          return;
+        }
         if (!resp.ok) {
           showQuizError(result.error || "Unable to check answer.");
           return;
@@ -747,12 +807,17 @@
         quizActionBtn.textContent = isLast ? "Finish & see grades →" : "Next →";
         shouldFocusAction = true;
       } catch (_err) {
-        showQuizError("Network error while checking answer.");
+        if (sessionId === quizSessionId) {
+          showQuizError("Network error while checking answer.");
+        }
       } finally {
-        busy = false;
-        quizActionBtn.disabled = false;
-        if (shouldFocusAction) {
-          quizActionBtn.focus();
+        if (sessionId === quizSessionId) {
+          quizAbortController = null;
+          busy = false;
+          quizActionBtn.disabled = false;
+          if (shouldFocusAction) {
+            quizActionBtn.focus();
+          }
         }
       }
     }
@@ -858,7 +923,7 @@
     quizForm.addEventListener("submit", handleQuizSubmit);
 
     quizQuitBtn.addEventListener("click", () => {
-      activeController = null;
+      cancelActiveQuiz();
       showView("config");
     });
 
@@ -872,7 +937,7 @@
     });
 
     summaryNewBtn.addEventListener("click", () => {
-      activeController = null;
+      cancelActiveQuiz();
       showView("config");
     });
 
