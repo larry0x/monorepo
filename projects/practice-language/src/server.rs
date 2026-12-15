@@ -994,8 +994,9 @@ mod tests {
         assert_eq!(landing_html.matches("<h1>").count(), 1);
         assert!(landing_html.contains("<h1>practice-language</h1>"));
         assert!(!landing_html.contains("<a href=\"/\">practice-language</a>"));
-        assert!(landing_html.contains("<ol class=\"exercise-list\">"));
-        assert!(landing_html.contains("<li><a href=\"/conjugations\">Conjugations</a></li>"));
+        assert!(landing_html.contains("<ul class=\"exercise-list\">"));
+        assert!(landing_html.contains("<a href=\"/conjugations\">Conjugations</a>"));
+        assert!(landing_html.contains("Focused verb conjugation practice via keyboard typing."));
         assert!(!landing_html.contains("http://"));
         assert!(!landing_html.contains("https://"));
 
@@ -1078,6 +1079,7 @@ mod tests {
             assert!(!html.contains("<details"));
             assert!(!html.contains("<footer"));
             assert!(!html.contains("id=\"quiz-quit-btn\""));
+            assert!(!html.contains("Focused verb conjugation practice via keyboard typing."));
             assert!(html.contains("id=\"quiz-feedback-detail\" class=\"feedback-detail\" hidden"));
             assert!(html.contains("id=\"cefr-a1\""));
             assert!(html.contains("id=\"cefr-a2\""));
