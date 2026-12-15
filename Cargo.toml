@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members  = ["projects/blobz"]
+members  = ["projects/blobz", "projects/practice-language"]
 
 [workspace.dependencies]
 blake3     = { version = "1", default-features = false }

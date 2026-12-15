@@ -1,0 +1,8 @@
+[package]
+name        = "practice-language"
+version     = "0.0.0"
+edition     = "2024"
+description = "Web application for practicing Romance language verb conjugations"
+repository  = "https://github.com/larry0x/monorepo/tree/main/projects/practice-language"
+license     = "Apache-2.0"
+publish     = false
