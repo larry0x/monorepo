@@ -175,6 +175,7 @@
     const matrixTotal = document.getElementById("matrix-total");
     const configError = document.getElementById("config-error");
     const startBtn = document.getElementById("start-quiz-btn");
+    const matrixRetryBtn = document.getElementById("matrix-retry-btn");
     const seedInput = document.getElementById("opt-seed");
     const ignoreAccentsInput = document.getElementById("opt-ignore-accents");
 
@@ -203,6 +204,9 @@
     let activeController = null;
     let activeRequestOptions = null;
     let matrixRequestId = 0;
+    let matrixState = "ready";
+    let matrixLoadedKey = "";
+    let matrixLastPreserve = false;
     let busy = false;
 
     function getSelectedLanguage() {
@@ -288,6 +292,18 @@
       return max;
     }
 
+    function currentMatrixKey() {
+      const cefrMax = updateCefrUi() || "";
+      return `${getSelectedLanguage()}|${getSelectedMode()}|${cefrMax}`;
+    }
+
+    function syncStartAvailability() {
+      const ready =
+        matrixState === "ready" && matrixLoadedKey === currentMatrixKey();
+      startBtn.disabled = busy || !ready;
+      setHidden(matrixRetryBtn, matrixState !== "error");
+    }
+
     function buildMatrixRows(metadata, previousSelection) {
       matrixBody.textContent = "";
       const bcp47 = metadata.bcp47;
@@ -354,27 +370,40 @@
     async function refreshMatrix(preserveSelection) {
       const reqId = ++matrixRequestId;
       const cefrMax = updateCefrUi();
+      const targetKey = currentMatrixKey();
+      matrixLastPreserve = preserveSelection;
+
       if (!cefrMax) {
         for (const cb of getMatrixCheckboxes()) {
           cb.dataset.count = "0";
           cb.checked = false;
           cb.disabled = true;
         }
+        matrixLoadedKey = targetKey;
+        matrixState = "ready";
         updateMatchingSummary();
+        syncStartAvailability();
         return;
       }
 
       const slug = languageToSlug(getSelectedLanguage());
       const mode = getSelectedMode();
-      const hadEnabledCheckboxes = getMatrixCheckboxes().some(
-        (cb) => !cb.disabled,
-      );
+      const boxes = getMatrixCheckboxes();
+      const hadEnabledCheckboxes = boxes.some((cb) => !cb.disabled);
       const prevSet =
         preserveSelection && hadEnabledCheckboxes
           ? new Set(
               getSelectedCategories().map((c) => `${c.tense}:${c.category}`),
             )
           : null;
+
+      matrixState = "loading";
+      for (const cb of boxes) {
+        cb.disabled = true;
+      }
+      matrixTotal.textContent = "Loading matching questions...";
+      showConfigError("");
+      syncStartAvailability();
 
       try {
         const resp = await fetch(
@@ -384,7 +413,12 @@
           return;
         }
         if (!resp.ok) {
-          showConfigError("Unable to load available categories from server.");
+          matrixState = "error";
+          matrixTotal.textContent = "Failed to load matching questions.";
+          showConfigError(
+            "Unable to load available categories from server. Click Retry loading categories to try again.",
+          );
+          syncStartAvailability();
           return;
         }
         const metadata = await resp.json();
@@ -394,9 +428,17 @@
         showConfigError("");
         buildMatrixRows(metadata, prevSet);
         updateLanguageNavHighlight(slug);
+        matrixLoadedKey = targetKey;
+        matrixState = "ready";
+        syncStartAvailability();
       } catch (_err) {
         if (reqId === matrixRequestId) {
-          showConfigError("Network error while loading language options.");
+          matrixState = "error";
+          matrixTotal.textContent = "Failed to load matching questions.";
+          showConfigError(
+            "Network error while loading language options. Click Retry loading categories to try again.",
+          );
+          syncStartAvailability();
         }
       }
     }
@@ -593,7 +635,7 @@
         showConfigError("Network error while starting quiz.");
       } finally {
         busy = false;
-        startBtn.disabled = false;
+        syncStartAvailability();
       }
     }
 
@@ -782,6 +824,14 @@
 
     configForm.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (matrixState !== "ready" || matrixLoadedKey !== currentMatrixKey()) {
+        showConfigError(
+          matrixState === "error"
+            ? "Categories failed to load. Click Retry loading categories first."
+            : "Waiting for the conjugation table to finish loading.",
+        );
+        return;
+      }
       const cefrMax = updateCefrUi();
       if (!cefrMax) {
         showConfigError("Select at least one CEFR vocabulary level.");
@@ -826,9 +876,17 @@
       showView("config");
     });
 
+    if (matrixRetryBtn) {
+      matrixRetryBtn.addEventListener("click", () => {
+        refreshMatrix(matrixLastPreserve);
+      });
+    }
+
     // Initialize cumulative CEFR locking and matching count from SSR HTML.
     updateCefrUi();
+    matrixLoadedKey = currentMatrixKey();
     updateMatchingSummary();
+    syncStartAvailability();
   }
 
   if (typeof document !== "undefined") {
