@@ -8,7 +8,7 @@ use practice_language::dataset;
 use practice_language::db::Database;
 use practice_language::domain::QuestionMode;
 use practice_language::morphology::GeneratedVerb;
-use practice_language::paths::PathArgs;
+use practice_language::paths::DataPathArgs;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -17,7 +17,7 @@ use practice_language::paths::PathArgs;
 )]
 struct Cli {
     #[command(flatten)]
-    paths: PathArgs,
+    paths: DataPathArgs,
 
     #[command(subcommand)]
     command: Command,
@@ -69,12 +69,11 @@ fn main() -> ExitCode {
     }
 }
 
-fn resolve_db_path(paths: &PathArgs, explicit: Option<&Path>) -> Result<PathBuf, String> {
+fn resolve_db_path(paths: &DataPathArgs, explicit: Option<&Path>) -> Result<PathBuf, String> {
     match explicit {
         Some(path) => Ok(path.to_path_buf()),
         None => paths
-            .resolve()
-            .map(|p| p.database_file)
+            .resolve_database_file()
             .map_err(|e| format!("failed to resolve XDG data directory: {e}")),
     }
 }
@@ -254,6 +253,28 @@ mod tests {
         assert_eq!(
             resolve_db_path(&cli2.paths, None).unwrap(),
             PathBuf::from("/var/lib/pl/practice-language.sqlite3")
+        );
+
+        // Resolving via `--data-dir` or `XDG_DATA_HOME` must succeed even when
+        // neither `HOME` nor `XDG_CONFIG_HOME` is set.
+        let headless_override = DataPathArgs {
+            data_dir: Some(PathBuf::from("/var/lib/pl")),
+            xdg_data_home: None,
+            home: None,
+        };
+        assert_eq!(
+            resolve_db_path(&headless_override, None).unwrap(),
+            PathBuf::from("/var/lib/pl/practice-language.sqlite3")
+        );
+
+        let headless_xdg = DataPathArgs {
+            data_dir: None,
+            xdg_data_home: Some("/srv/data".into()),
+            home: None,
+        };
+        assert_eq!(
+            resolve_db_path(&headless_xdg, None).unwrap(),
+            PathBuf::from("/srv/data/practice-language/practice-language.sqlite3")
         );
     }
 }

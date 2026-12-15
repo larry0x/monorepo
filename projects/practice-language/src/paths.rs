@@ -22,20 +22,13 @@ pub struct AppPaths {
     pub database_file: PathBuf,
 }
 
-/// Shared CLI flags and XDG environment bindings for locating configuration and
-/// persistent SQLite storage.
+/// CLI flags and XDG environment bindings for locating persistent SQLite storage
+/// without requiring configuration directory settings.
 #[derive(Debug, Clone, Args)]
-pub struct PathArgs {
-    /// Path to the TOML configuration file (defaults to XDG config path).
-    #[arg(long, value_name = "PATH")]
-    pub config: Option<PathBuf>,
-
+pub struct DataPathArgs {
     /// Path to the persistent data directory (defaults to XDG data path).
     #[arg(long, value_name = "DIR")]
     pub data_dir: Option<PathBuf>,
-
-    #[arg(long, env = "XDG_CONFIG_HOME", hide = true)]
-    pub xdg_config_home: Option<String>,
 
     #[arg(long, env = "XDG_DATA_HOME", hide = true)]
     pub xdg_data_home: Option<String>,
@@ -44,18 +37,91 @@ pub struct PathArgs {
     pub home: Option<String>,
 }
 
+impl DataPathArgs {
+    /// Resolves only the persistent data directory from these CLI arguments and
+    /// XDG environment values.
+    pub fn resolve_data_dir(&self) -> Result<PathBuf, PathError> {
+        resolve_data_dir(
+            self.data_dir.as_deref(),
+            self.xdg_data_home.as_deref(),
+            self.home.as_deref(),
+        )
+    }
+
+    /// Resolves only the SQLite database file path from these CLI arguments and
+    /// XDG environment values.
+    pub fn resolve_database_file(&self) -> Result<PathBuf, PathError> {
+        resolve_database_file(
+            self.data_dir.as_deref(),
+            self.xdg_data_home.as_deref(),
+            self.home.as_deref(),
+        )
+    }
+}
+
+/// Shared CLI flags and XDG environment bindings for locating configuration and
+/// persistent SQLite storage.
+#[derive(Debug, Clone, Args)]
+pub struct PathArgs {
+    /// Path to the TOML configuration file (defaults to XDG config path).
+    #[arg(long, value_name = "PATH")]
+    pub config: Option<PathBuf>,
+
+    #[arg(long, env = "XDG_CONFIG_HOME", hide = true)]
+    pub xdg_config_home: Option<String>,
+
+    #[command(flatten)]
+    pub data: DataPathArgs,
+}
+
 impl PathArgs {
     /// Resolves effective configuration, data directory, and SQLite database
     /// paths from these parsed CLI arguments and XDG environment values.
     pub fn resolve(&self) -> Result<AppPaths, PathError> {
         resolve_paths(
             self.config.as_deref(),
-            self.data_dir.as_deref(),
+            self.data.data_dir.as_deref(),
             self.xdg_config_home.as_deref(),
-            self.xdg_data_home.as_deref(),
-            self.home.as_deref(),
+            self.data.xdg_data_home.as_deref(),
+            self.data.home.as_deref(),
         )
     }
+
+    /// Resolves only the SQLite database file path without requiring
+    /// configuration directory settings.
+    pub fn resolve_database_file(&self) -> Result<PathBuf, PathError> {
+        self.data.resolve_database_file()
+    }
+}
+
+/// Pure-function XDG data directory resolver:
+/// `${XDG_DATA_HOME:-$HOME/.local/share}/practice-language`.
+///
+/// Relative values in `XDG_DATA_HOME` are ignored per the XDG specification,
+/// falling back to `HOME`. An explicit `data_dir_override` takes precedence
+/// without requiring either `XDG_DATA_HOME` or `HOME`.
+pub fn resolve_data_dir(
+    data_dir_override: Option<&Path>,
+    xdg_data_home: Option<&str>,
+    home: Option<&str>,
+) -> Result<PathBuf, PathError> {
+    match data_dir_override {
+        Some(path) => Ok(path.to_path_buf()),
+        None => {
+            let base = resolve_xdg_base(xdg_data_home, home, ".local/share", "XDG_DATA_HOME")?;
+            Ok(base.join(APP_DIR_NAME))
+        },
+    }
+}
+
+/// Pure-function SQLite database file path resolver:
+/// `<data_dir>/practice-language.sqlite3`.
+pub fn resolve_database_file(
+    data_dir_override: Option<&Path>,
+    xdg_data_home: Option<&str>,
+    home: Option<&str>,
+) -> Result<PathBuf, PathError> {
+    Ok(resolve_data_dir(data_dir_override, xdg_data_home, home)?.join(DB_FILE_NAME))
 }
 
 /// Pure-function XDG path resolver following the XDG Base Directory specification:
@@ -81,14 +147,7 @@ pub fn resolve_paths(
         },
     };
 
-    let data_dir = match data_dir_override {
-        Some(path) => path.to_path_buf(),
-        None => {
-            let base = resolve_xdg_base(xdg_data_home, home, ".local/share", "XDG_DATA_HOME")?;
-            base.join(APP_DIR_NAME)
-        },
-    };
-
+    let data_dir = resolve_data_dir(data_dir_override, xdg_data_home, home)?;
     let database_file = data_dir.join(DB_FILE_NAME);
     Ok(AppPaths {
         config_file,
@@ -183,6 +242,44 @@ mod tests {
             PathError::MissingHome {
                 xdg_var: "XDG_CONFIG_HOME"
             }
+        );
+
+        let data_err = resolve_database_file(None, None, None).unwrap_err();
+        assert_eq!(
+            data_err,
+            PathError::MissingHome {
+                xdg_var: "XDG_DATA_HOME"
+            }
+        );
+    }
+
+    #[test]
+    fn resolves_database_file_without_config_or_home_env() {
+        let from_override =
+            resolve_database_file(Some(Path::new("/var/lib/pl")), None, None).unwrap();
+        assert_eq!(
+            from_override,
+            PathBuf::from("/var/lib/pl/practice-language.sqlite3")
+        );
+
+        let from_xdg = resolve_database_file(None, Some("/srv/data"), None).unwrap();
+        assert_eq!(
+            from_xdg,
+            PathBuf::from("/srv/data/practice-language/practice-language.sqlite3")
+        );
+
+        let args = PathArgs {
+            config: None,
+            xdg_config_home: None,
+            data: DataPathArgs {
+                data_dir: Some(PathBuf::from("/var/lib/pl")),
+                xdg_data_home: None,
+                home: None,
+            },
+        };
+        assert_eq!(
+            args.resolve_database_file().unwrap(),
+            PathBuf::from("/var/lib/pl/practice-language.sqlite3")
         );
     }
 }
