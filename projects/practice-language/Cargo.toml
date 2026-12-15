@@ -6,6 +6,7 @@ description = "Web application for practicing verb conjugations"
 repository  = "https://github.com/larry0x/monorepo/tree/main/projects/practice-language"
 license     = "Apache-2.0"
 publish     = false
+default-run = "practice-language"
 
 [dependencies]
 rusqlite              = { workspace = true, features = ["bundled"] }

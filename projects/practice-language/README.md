@@ -149,7 +149,7 @@ The application adopts a minimal, text-only 1990s web aesthetic:
 
 - **Clean-room morphological generation:** Because academic Paralex lexicons (_VeLePor_ 2.0.2 and _VeLeSpa_) distribute phonemic transcriptions (`phon_form`) without orthographic spellings (`orth_form`), the application generates orthographic ground-truth paradigms deterministically from clean-room Apache-2.0 morphological rules and curated CEFR A1–A2 verb inventories anchored on _Referencial Camões PLE (Português Língua Estrangeira)_ and _PCIC (Plan Curricular del Instituto Cervantes)_.
 - **Offline verification:** Generated orthographic forms are cross-checked offline against independent morphological references (Paralex lexeme tables and UniMorph) to eliminate spelling, accent, and stem-change errors without redistributing copyleft dictionary files in the repository.
-- **Deterministic classification:** The morphological pipeline composes Spanish multi-word tenses (_estar + gerundio_, _pretérito perfecto compuesto_), applies the slot-level regularity classifier and grammatical exclusions from Section 2, and seeds SQLite idempotently. Upstream attributions are added to [NOTICE](./NOTICE) (for any third-party data redistributed in the repository) and `/credits` as sources are integrated.
+- **Deterministic classification:** The offline `dataset-builder` tool composes Spanish multi-word tenses (_estar + gerundio_, _pretérito perfecto compuesto_), applies the slot-level regularity classifier and grammatical exclusions from Section 2, and populates the SQLite database idempotently. Upstream attributions are added to [NOTICE](./NOTICE) (for any third-party data redistributed in the repository) and `/credits` as sources are integrated.
 
 ### 5.2 Quiz Question Dataset
 
@@ -164,12 +164,14 @@ The application adopts a minimal, text-only 1990s web aesthetic:
 
 ### 6.1 Backend Architecture
 
-- **Binary crate only:** `projects/practice-language` is a single Rust binary crate (no `lib.rs`) member of the root Cargo workspace.
+- **Package layout:** `projects/practice-language` (`publish = false`, member of the root Cargo workspace) builds two binaries sharing internal modules via `src/lib.rs`:
+  - `practice-language`: the runtime HTTP (Hypertext Transfer Protocol) server. Embeds HTML templates (`askama`), CSS, JS, and PWA manifest assets; embeds zero question dataset bytes and performs zero dataset seeding at runtime.
+  - `dataset-builder`: the offline dataset-builder tool used to populate `verbs`, `conjugations`, and without-context `questions`, and to run the four-stage automated verifier and import external with-context question files directly into the SQLite database. The production SQLite database is not committed to the repository.
 - **Core crates (minimal features enabled, default features disabled unless required):** `axum`, `tokio`, `tower-http` (`compression-gzip`), `rusqlite` (`bundled`), `sea-query` (`backend-sqlite`), `askama`, `serde`, `serde_json`, `toml`, `jiff`, `clap`, `sha2`, `getrandom`, `hex`, `tracing`, `tracing-subscriber`, and `lettre` (with `rustls` and `webpki-roots`).
 - **Deterministic PRNG (Pseudorandom Number Generator):** Question selection uses a self-contained pure-Rust PRNG (`SplitMix64` / `Xoshiro256++`) so seed reproducibility never drifts across external crate upgrades.
-- **Pure-function business logic:** Conjugation classification, answer grading, deterministic question selection, and personal analytics are implemented as pure functions (zero database, file, network, or wall-clock I/O) and unit-tested with plain values. Invariant-carrying domain values use validating newtypes with private fields.
-- **Embedded assets:** HTML templates (`askama`), CSS, JS, and PWA manifest assets are compiled into the binary and served with `Cache-Control: no-cache` and content-derived `ETag` headers.
-- **Deployment:** Configured via command-line flags and a TOML (Tom's Obvious Minimal Language) file; listens on plain HTTP (Hypertext Transfer Protocol) behind a reverse proxy terminating TLS (Transport Layer Security) for HTTPS (Hypertext Transfer Protocol Secure).
+- **Pure-function business logic:** Conjugation classification, answer grading, deterministic question selection, XDG (X Desktop Group) path resolution, and personal analytics are implemented as pure functions (zero database, file, network, or wall-clock I/O) and unit-tested with plain values. Invariant-carrying domain values use validating newtypes with private fields.
+- **Embedded web assets:** HTML templates (`askama`), CSS, JS, and PWA manifest assets are compiled into the runtime binary and served with `Cache-Control: no-cache` and content-derived `ETag` headers.
+- **Configuration, data paths, and deployment:** Follows the XDG Base Directory specification by default — configuration at `${XDG_CONFIG_HOME:-$HOME/.config}/practice-language/config.toml` and persistent SQLite database at `${XDG_DATA_HOME:-$HOME/.local/share}/practice-language/practice-language.sqlite3` — both overridable via command-line flags. The server listens on plain HTTP behind a reverse proxy terminating TLS (Transport Layer Security) for HTTPS (Hypertext Transfer Protocol Secure).
 
 ### 6.2 SQLite Database Schema
 

@@ -1,6 +1,8 @@
 pub mod vocab;
 
 use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -10,9 +12,6 @@ use crate::domain::{
     CefrLevel, ConjugatedForm, Infinitive, Language, PersonNumber, TenseMood, VerbCategory,
 };
 use crate::morphology::GeneratedVerb;
-
-/// Embedded, versioned with-context question dataset (`mode = 1`).
-pub const EMBEDDED_CONTEXT_JSON: &str = include_str!("../data/context_questions.json");
 
 /// Raw specification of a single with-context fill-in-the-blank question.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,16 +243,29 @@ impl ContextVerifier {
     }
 }
 
-/// Parses and verifies the embedded with-context question dataset against `verbs`.
-pub fn load_embedded_context_questions(
+/// Parses and verifies a JSON string of with-context question specifications
+/// against `verbs`.
+pub fn load_context_questions_from_str(
+    raw_json: &str,
     verbs: &[GeneratedVerb],
 ) -> Result<Vec<VerifiedContextQuestion>, String> {
-    let specs: Vec<ContextQuestionSpec> = serde_json::from_str(EMBEDDED_CONTEXT_JSON)
-        .map_err(|e| format!("failed to parse embedded context_questions.json: {e}"))?;
+    let specs: Vec<ContextQuestionSpec> =
+        serde_json::from_str(raw_json).map_err(|e| format!("failed to parse context JSON: {e}"))?;
     let verifier = ContextVerifier::new(verbs);
     verifier
         .verify_all(&specs)
         .map_err(|e| format!("context dataset verification failed: {e}"))
+}
+
+/// Reads, parses, and verifies an external JSON file of with-context question
+/// specifications against `verbs`.
+pub fn load_context_questions_from_file(
+    path: &Path,
+    verbs: &[GeneratedVerb],
+) -> Result<Vec<VerifiedContextQuestion>, String> {
+    let raw =
+        fs::read_to_string(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    load_context_questions_from_str(&raw, verbs)
 }
 
 fn looks_like_mesoclisis(form: &str) -> bool {
@@ -1283,62 +1295,64 @@ mod tests {
     }
 
     #[test]
-    fn embedded_context_dataset_passes_all_four_stages_and_covers_all_active_buckets() {
-        use std::collections::BTreeSet;
-
+    fn context_pipeline_verifies_fixtures_and_imports_idempotently() {
         use crate::db::Database;
 
         let verbs = build_ground_truth();
-        let verified = load_embedded_context_questions(&verbs)
-            .expect("embedded context dataset must pass all four verification stages");
-
-        // Every active (language, cefr, tense, category) bucket in ground truth must be covered.
-        let mut expected_buckets = BTreeSet::new();
-        for verb in &verbs {
-            for conj in &verb.conjugations {
-                expected_buckets.insert((
-                    verb.language,
-                    verb.cefr_level,
-                    conj.tense,
-                    conj.category,
-                ));
+        let fixture_json = r#"[
+            {
+                "language": "portuguese-pt",
+                "infinitive": "pagar",
+                "tense": "pt_preterito_perfeito_simples",
+                "person": "first_singular",
+                "cefr_level": "A1",
+                "sentence_before": "Ontem no restaurante eu ",
+                "sentence_after": " a conta do jantar.",
+                "answer_override": null
+            },
+            {
+                "language": "portuguese-pt",
+                "infinitive": "levantar-se",
+                "tense": "pt_presente_indicativo",
+                "person": "first_plural",
+                "cefr_level": "A1",
+                "sentence_before": "Aos domingos nós nunca ",
+                "sentence_after": " cedo.",
+                "answer_override": "nos levantamos"
+            },
+            {
+                "language": "spanish-es",
+                "infinitive": "dormir",
+                "tense": "es_estar_gerundio",
+                "person": "third_singular",
+                "cefr_level": "A1",
+                "sentence_before": "Ahora mismo el bebé ",
+                "sentence_after": " en su habitación.",
+                "answer_override": null
+            },
+            {
+                "language": "spanish-es",
+                "infinitive": "escribir",
+                "tense": "es_preterito_perfecto_compuesto",
+                "person": "first_singular",
+                "cefr_level": "A1",
+                "sentence_before": "Hoy yo ",
+                "sentence_after": " tres cartas a mis amigos.",
+                "answer_override": null
             }
-        }
-        let mut covered_buckets = BTreeSet::new();
-        for q in &verified {
-            covered_buckets.insert((q.language, q.cefr_level, q.tense, q.category));
-        }
-        let missing: Vec<_> = expected_buckets.difference(&covered_buckets).collect();
-        assert!(
-            missing.is_empty(),
-            "missing with-context coverage for buckets: {missing:?}"
-        );
+        ]"#;
 
-        // Both languages must support 100-question A1-only with-context sessions.
-        let pt_a1 = verified
-            .iter()
-            .filter(|q| q.language == Language::PortuguesePt && q.cefr_level == CefrLevel::A1)
-            .count();
-        let es_a1 = verified
-            .iter()
-            .filter(|q| q.language == Language::SpanishEs && q.cefr_level == CefrLevel::A1)
-            .count();
-        assert!(
-            pt_a1 >= 100,
-            "expected >= 100 PT A1 context questions, got {pt_a1}"
-        );
-        assert!(
-            es_a1 >= 100,
-            "expected >= 100 ES A1 context questions, got {es_a1}"
-        );
+        let verified = load_context_questions_from_str(fixture_json, &verbs)
+            .expect("fixture context questions must pass all four verification stages");
+        assert_eq!(verified.len(), 4);
+        assert_eq!(verified[0].expected_answer.as_str(), "paguei");
+        assert_eq!(verified[0].category, VerbCategory::RecurringIrregular);
+        assert_eq!(verified[1].expected_answer.as_str(), "nos levantamos");
+        assert_eq!(verified[2].expected_answer.as_str(), "está durmiendo");
+        assert_eq!(verified[2].category, VerbCategory::RecurringIrregular);
+        assert_eq!(verified[3].expected_answer.as_str(), "he escrito");
+        assert_eq!(verified[3].category, VerbCategory::NonRecurringIrregular);
 
-        // Must include European Portuguese proclisis answer_override examples.
-        assert!(
-            verified.iter().any(|q| q.answer_override.is_some()),
-            "expected verified European Portuguese proclisis examples with answer_override"
-        );
-
-        // Seeding into SQLite must be idempotent and maintain foreign-key integrity.
         let mut db = Database::open_in_memory().unwrap();
         db.seed_ground_truth(&verbs).unwrap();
         let first = db.seed_context_questions(&verified).unwrap();
@@ -1347,5 +1361,25 @@ mod tests {
         assert_eq!(first.with_context_questions, verified.len());
         assert!(db.foreign_key_check_ok().unwrap());
         db.verify_domain_integrity().unwrap();
+    }
+
+    #[test]
+    fn rejects_duplicate_context_questions() {
+        let verbs = build_ground_truth();
+        let verifier = ContextVerifier::new(&verbs);
+        let q = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("falar").unwrap(),
+            tense: TenseMood::PtPresenteIndicativo,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos os dias eu ".into(),
+            sentence_after: " português.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            verifier.verify_all(&[q.clone(), q]),
+            Err(ContextVerificationError::DuplicateQuestion { .. })
+        ));
     }
 }
