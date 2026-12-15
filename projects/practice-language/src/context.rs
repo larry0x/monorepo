@@ -84,6 +84,8 @@ pub enum ContextVerificationError {
     MissingTenseCue { tense: TenseMood },
     #[error("sentence lacks an unambiguous subject/vocative cue for {person:?}")]
     MissingPersonCue { person: PersonNumber },
+    #[error("sentence contains a conflicting subject/vocative cue `{cue}` for {person:?}")]
+    ConflictingPersonCue { person: PersonNumber, cue: String },
     #[error("duplicate context sentence for {infinitive} {tense:?} {person:?}")]
     DuplicateQuestion {
         infinitive: String,
@@ -539,7 +541,6 @@ fn check_tense_and_person_cues(
     _is_reflexive: bool,
 ) -> Result<(), ContextVerificationError> {
     let full_lower = format!("{} {}", spec.sentence_before, spec.sentence_after).to_lowercase();
-    let tokens = tokenize(&full_lower);
 
     let has_tense_cue = match spec.tense {
         TenseMood::PtPresenteIndicativo => contains_any_phrase(
@@ -749,323 +750,61 @@ fn check_tense_and_person_cues(
         return Err(ContextVerificationError::MissingTenseCue { tense: spec.tense });
     }
 
-    let has_person_cue = if spec.tense.is_imperative() {
-        match (spec.language, spec.person) {
-            (Language::PortuguesePt, PersonNumber::SecondSingular) => contains_any_token(
-                &tokens,
-                &[
-                    "ana", "joão", "pedro", "maria", "carlos", "sofia", "tiago", "inês", "miguel",
-                    "rita", "filho", "filha", "irmão", "irmã", "teu", "tua", "teus", "tuas", "tu",
-                ],
-            ),
-            (Language::PortuguesePt, PersonNumber::ThirdSingular) => contains_any_token(
-                &tokens,
-                &["senhor", "senhora", "dona", "doutor", "doutora", "você"],
-            ),
-            (Language::PortuguesePt, PersonNumber::ThirdPlural) => contains_any_token(
-                &tokens,
-                &[
-                    "meninos", "meninas", "amigos", "amigas", "senhores", "senhoras", "alunos",
-                    "vocês", "todos",
-                ],
-            ),
-            (Language::SpanishEs, PersonNumber::SecondSingular) => contains_any_token(
-                &tokens,
-                &[
-                    "ana", "juan", "pedro", "maría", "carlos", "sofía", "pablo", "elena", "lucía",
-                    "miguel", "javier", "laura", "david", "hijo", "hija", "hermano", "hermana",
-                    "tu", "tus", "tú",
-                ],
-            ),
-            (Language::SpanishEs, PersonNumber::ThirdSingular) => {
-                contains_any_token(&tokens, &["señor", "señora", "usted", "doctor", "doctora"])
-            },
-            (Language::SpanishEs, PersonNumber::ThirdPlural) => contains_any_token(
-                &tokens,
-                &[
-                    "chicos", "chicas", "niños", "niñas", "amigos", "amigas", "señores", "señoras",
-                    "ustedes", "todos",
-                ],
-            ),
-            _ => false,
-        }
-    } else {
-        match (spec.language, spec.person) {
-            (Language::PortuguesePt, PersonNumber::FirstSingular) => {
-                contains_any_token(&tokens, &["eu"])
-            },
-            (Language::PortuguesePt, PersonNumber::SecondSingular) => {
-                contains_any_token(&tokens, &["tu"])
-            },
-            (Language::PortuguesePt, PersonNumber::ThirdSingular) => {
-                // Allow explicit 3sg pronouns, named subjects, singular nouns, or impersonal weather/haver.
-                matches!(spec.infinitive.as_str(), "chover" | "nevar" | "haver")
-                    || contains_any_token(
-                        &tokens,
-                        &[
-                            "ele",
-                            "ela",
-                            "você",
-                            "joão",
-                            "maria",
-                            "ana",
-                            "pedro",
-                            "carlos",
-                            "sofia",
-                            "inês",
-                            "tiago",
-                            "miguel",
-                            "rita",
-                            "pai",
-                            "mãe",
-                            "irmão",
-                            "irmã",
-                            "filho",
-                            "filha",
-                            "amigo",
-                            "amiga",
-                            "professor",
-                            "professora",
-                            "médico",
-                            "médica",
-                            "chefe",
-                            "loja",
-                            "comboio",
-                            "autocarro",
-                            "filme",
-                            "aula",
-                            "escola",
-                            "criança",
-                            "bebé",
-                            "cão",
-                            "gato",
-                            "carro",
-                            "livro",
-                            "restaurante",
-                            "hotel",
-                            "empresa",
-                            "quem",
-                            "ninguém",
-                            "alguém",
-                            "senhor",
-                            "senhora",
-                            "vizinho",
-                            "vizinha",
-                            "tempo",
-                            "preço",
-                            "conta",
-                            "água",
-                            "sol",
-                            "vento",
-                            "avô",
-                            "avó",
-                            "marido",
-                            "mulher",
-                            "homem",
-                            "rapaz",
-                            "rapariga",
-                            "aluno",
-                            "aluna",
-                            "cliente",
-                            "gerente",
-                            "avião",
-                            "festa",
-                            "curso",
-                            "museu",
-                            "regra",
-                            "roupa",
-                            "neve",
-                            "programa",
-                            "bilhete",
-                            "diretor",
-                            "sobrinha",
-                            "bairro",
-                            "motorista",
-                        ],
-                    )
-            },
-            (Language::PortuguesePt, PersonNumber::FirstPlural) => {
-                contains_any_token(&tokens, &["nós"])
-            },
-            (Language::PortuguesePt, PersonNumber::ThirdPlural) => contains_any_token(
-                &tokens,
-                &[
-                    "eles",
-                    "elas",
-                    "vocês",
-                    "pais",
-                    "filhos",
-                    "filhas",
-                    "irmãos",
-                    "irmãs",
-                    "amigos",
-                    "amigas",
-                    "alunos",
-                    "alunas",
-                    "professores",
-                    "crianças",
-                    "pessoas",
-                    "meninos",
-                    "meninas",
-                    "colegas",
-                    "vizinhos",
-                    "lojas",
-                    "comboios",
-                    "carros",
-                    "clientes",
-                    "turistas",
-                    "cães",
-                    "gatos",
-                    "senhores",
-                    "senhoras",
-                    "todos",
-                    "primos",
-                    "primas",
-                    "tradições",
-                ],
-            ),
-            (Language::SpanishEs, PersonNumber::FirstSingular) => {
-                contains_any_token(&tokens, &["yo"])
-            },
-            (Language::SpanishEs, PersonNumber::SecondSingular) => {
-                contains_any_token(&tokens, &["tú"])
-            },
-            (Language::SpanishEs, PersonNumber::ThirdSingular) => {
-                matches!(spec.infinitive.as_str(), "llover" | "nevar" | "haber")
-                    || contains_any_token(
-                        &tokens,
-                        &[
-                            "él",
-                            "ella",
-                            "usted",
-                            "juan",
-                            "maría",
-                            "ana",
-                            "pedro",
-                            "carlos",
-                            "sofía",
-                            "pablo",
-                            "elena",
-                            "lucía",
-                            "miguel",
-                            "javier",
-                            "laura",
-                            "david",
-                            "carmen",
-                            "padre",
-                            "madre",
-                            "hermano",
-                            "hermana",
-                            "hijo",
-                            "hija",
-                            "amigo",
-                            "amiga",
-                            "profesor",
-                            "profesora",
-                            "médico",
-                            "médica",
-                            "jefe",
-                            "jefa",
-                            "tienda",
-                            "tren",
-                            "autobús",
-                            "película",
-                            "clase",
-                            "escuela",
-                            "niño",
-                            "niña",
-                            "bebé",
-                            "perro",
-                            "gato",
-                            "coche",
-                            "libro",
-                            "restaurante",
-                            "hotel",
-                            "empresa",
-                            "quién",
-                            "nadie",
-                            "alguien",
-                            "señor",
-                            "señora",
-                            "vecino",
-                            "vecina",
-                            "tiempo",
-                            "precio",
-                            "cuenta",
-                            "agua",
-                            "sol",
-                            "viento",
-                            "abuelo",
-                            "abuela",
-                            "marido",
-                            "mujer",
-                            "hombre",
-                            "chico",
-                            "chica",
-                            "alumno",
-                            "alumna",
-                            "estudiante",
-                            "cliente",
-                            "director",
-                            "directora",
-                            "camarero",
-                            "fiesta",
-                            "familia",
-                            "examen",
-                            "biblioteca",
-                            "regla",
-                            "lluvia",
-                            "mercado",
-                            "barrio",
-                            "piso",
-                            "turista",
-                            "jorge",
-                            "isabel",
-                            "programa",
-                        ],
-                    )
-            },
-            (Language::SpanishEs, PersonNumber::FirstPlural) => {
-                contains_any_token(&tokens, &["nosotros", "nosotras"])
-            },
-            (Language::SpanishEs, PersonNumber::ThirdPlural) => contains_any_token(
-                &tokens,
-                &[
-                    "ellos",
-                    "ellas",
-                    "ustedes",
-                    "padres",
-                    "hijos",
-                    "hijas",
-                    "hermanos",
-                    "hermanas",
-                    "amigos",
-                    "amigas",
-                    "alumnos",
-                    "alumnas",
-                    "estudiantes",
-                    "profesores",
-                    "niños",
-                    "niñas",
-                    "personas",
-                    "chicos",
-                    "chicas",
-                    "compañeros",
-                    "vecinos",
-                    "tiendas",
-                    "trenes",
-                    "coches",
-                    "clientes",
-                    "turistas",
-                    "perros",
-                    "gatos",
-                    "señores",
-                    "señoras",
-                    "todos",
-                    "fiestas",
-                ],
-            ),
-        }
+    check_person_cues(spec)?;
+
+    Ok(())
+}
+
+fn check_person_cues(spec: &ContextQuestionSpec) -> Result<(), ContextVerificationError> {
+    if spec.tense.is_imperative() {
+        return check_imperative_person_cues(spec);
+    }
+
+    let subject_tokens = extract_subject_tokens(spec);
+
+    if let Some(conflict) =
+        find_conflicting_subject_pronoun(spec.language, spec.person, &subject_tokens)
+    {
+        return Err(ContextVerificationError::ConflictingPersonCue {
+            person: spec.person,
+            cue: conflict.to_owned(),
+        });
+    }
+
+    let has_person_cue = match (spec.language, spec.person) {
+        (Language::PortuguesePt, PersonNumber::FirstSingular) => {
+            contains_any_token(&subject_tokens, &["eu"])
+        },
+        (Language::PortuguesePt, PersonNumber::SecondSingular) => {
+            contains_any_token(&subject_tokens, &["tu"])
+        },
+        (Language::PortuguesePt, PersonNumber::ThirdSingular) => {
+            // Allow explicit 3sg pronouns, named subjects, singular nouns, or impersonal weather/haver.
+            matches!(spec.infinitive.as_str(), "chover" | "nevar" | "haver")
+                || contains_any_token(&subject_tokens, PT_THIRD_SINGULAR_SUBJECTS)
+        },
+        (Language::PortuguesePt, PersonNumber::FirstPlural) => {
+            contains_any_token(&subject_tokens, &["nós"])
+        },
+        (Language::PortuguesePt, PersonNumber::ThirdPlural) => {
+            contains_any_token(&subject_tokens, PT_THIRD_PLURAL_SUBJECTS)
+        },
+        (Language::SpanishEs, PersonNumber::FirstSingular) => {
+            contains_any_token(&subject_tokens, &["yo"])
+        },
+        (Language::SpanishEs, PersonNumber::SecondSingular) => {
+            contains_any_token(&subject_tokens, &["tú"])
+        },
+        (Language::SpanishEs, PersonNumber::ThirdSingular) => {
+            matches!(spec.infinitive.as_str(), "llover" | "nevar" | "haber")
+                || contains_any_token(&subject_tokens, ES_THIRD_SINGULAR_SUBJECTS)
+        },
+        (Language::SpanishEs, PersonNumber::FirstPlural) => {
+            contains_any_token(&subject_tokens, &["nosotros", "nosotras"])
+        },
+        (Language::SpanishEs, PersonNumber::ThirdPlural) => {
+            contains_any_token(&subject_tokens, ES_THIRD_PLURAL_SUBJECTS)
+        },
     };
 
     if !has_person_cue {
@@ -1076,6 +815,765 @@ fn check_tense_and_person_cues(
 
     Ok(())
 }
+
+fn check_imperative_person_cues(
+    spec: &ContextQuestionSpec,
+) -> Result<(), ContextVerificationError> {
+    let full = format!("{} {}", spec.sentence_before, spec.sentence_after);
+    let all_tokens = tokenize(&full);
+    let non_prep_tokens = extract_non_prepositional_tokens(&full, spec.language);
+
+    let conflicting: &[&str] = match (spec.language, spec.person) {
+        (Language::PortuguesePt, PersonNumber::SecondSingular) => &[
+            "você", "vocês", "senhor", "senhora", "senhores", "senhoras", "dona", "doutor",
+            "doutora",
+        ],
+        (Language::PortuguesePt, PersonNumber::ThirdSingular) => {
+            &["tu", "vocês", "senhores", "senhoras", "meninos", "meninas"]
+        },
+        (Language::PortuguesePt, PersonNumber::ThirdPlural) => &[
+            "tu", "você", "senhor", "senhora", "dona", "doutor", "doutora",
+        ],
+        (Language::SpanishEs, PersonNumber::SecondSingular) => &[
+            "usted", "ustedes", "señor", "señora", "señores", "señoras", "doctor", "doctora",
+        ],
+        (Language::SpanishEs, PersonNumber::ThirdSingular) => &[
+            "tú", "ustedes", "señores", "señoras", "chicos", "chicas", "niños", "niñas",
+        ],
+        (Language::SpanishEs, PersonNumber::ThirdPlural) => {
+            &["tú", "usted", "señor", "señora", "doctor", "doctora"]
+        },
+        _ => &[],
+    };
+    if let Some(tok) = non_prep_tokens
+        .iter()
+        .find(|t| conflicting.contains(&t.as_str()))
+    {
+        return Err(ContextVerificationError::ConflictingPersonCue {
+            person: spec.person,
+            cue: tok.clone(),
+        });
+    }
+
+    let has_person_cue = match (spec.language, spec.person) {
+        (Language::PortuguesePt, PersonNumber::SecondSingular) => {
+            contains_any_token(
+                &non_prep_tokens,
+                &[
+                    "ana", "joão", "pedro", "maria", "carlos", "sofia", "tiago", "inês", "miguel",
+                    "rita", "filho", "filha", "irmão", "irmã", "tu",
+                ],
+            ) || contains_any_token(&all_tokens, &["teu", "tua", "teus", "tuas"])
+        },
+        (Language::PortuguesePt, PersonNumber::ThirdSingular) => contains_any_token(
+            &non_prep_tokens,
+            &["senhor", "senhora", "dona", "doutor", "doutora", "você"],
+        ),
+        (Language::PortuguesePt, PersonNumber::ThirdPlural) => contains_any_token(
+            &non_prep_tokens,
+            &[
+                "meninos", "meninas", "amigos", "amigas", "senhores", "senhoras", "alunos",
+                "vocês", "todos",
+            ],
+        ),
+        (Language::SpanishEs, PersonNumber::SecondSingular) => {
+            contains_any_token(
+                &non_prep_tokens,
+                &[
+                    "ana", "juan", "pedro", "maría", "carlos", "sofía", "pablo", "elena", "lucía",
+                    "miguel", "javier", "laura", "david", "hijo", "hija", "hermano", "hermana",
+                    "tú",
+                ],
+            ) || contains_any_token(&all_tokens, &["tu", "tus"])
+        },
+        (Language::SpanishEs, PersonNumber::ThirdSingular) => contains_any_token(
+            &non_prep_tokens,
+            &["señor", "señora", "usted", "doctor", "doctora"],
+        ),
+        (Language::SpanishEs, PersonNumber::ThirdPlural) => contains_any_token(
+            &non_prep_tokens,
+            &[
+                "chicos", "chicas", "niños", "niñas", "amigos", "amigas", "señores", "señoras",
+                "ustedes", "todos",
+            ],
+        ),
+        _ => false,
+    };
+
+    if !has_person_cue {
+        return Err(ContextVerificationError::MissingPersonCue {
+            person: spec.person,
+        });
+    }
+
+    Ok(())
+}
+
+/// Extracts candidate subject tokens from the blank's own active clause,
+/// excluding nouns governed by prepositions (such as `con mi amigo` or `no restaurante`).
+///
+/// Post-verbal subjects in `sentence_after` (up to the first preposition or
+/// clause boundary) are inspected only when the pre-blank clause contains no
+/// subject cue AND the clause is either an inverted question ending with `?`
+/// (for example, `Onde ___ o João a esta hora?` or `¿Hoy ___ tú esa música?`)
+/// or an existential/presentational verb (`existir`) whose subject naturally
+/// follows the verb (for example, `En España siempre ___ muchas fiestas populares.`).
+fn extract_subject_tokens(spec: &ContextQuestionSpec) -> Vec<String> {
+    let active_before = active_clause_before(&spec.sentence_before);
+    let before_tokens = extract_non_prepositional_tokens(active_before, spec.language);
+
+    let allows_post_verbal_subject =
+        spec.sentence_after.trim_end().ends_with('?') || spec.infinitive.as_str() == "existir";
+
+    if allows_post_verbal_subject && !has_any_subject_token(spec.language, &before_tokens) {
+        let mut combined = before_tokens;
+        combined.extend(extract_leading_subject_after(
+            &spec.sentence_after,
+            spec.language,
+        ));
+        combined
+    } else {
+        before_tokens
+    }
+}
+
+fn active_clause_before(sentence_before: &str) -> &str {
+    sentence_before
+        .rsplit([',', ';', ':', '.', '?', '!'])
+        .next()
+        .unwrap_or(sentence_before)
+}
+
+fn is_preposition(language: Language, token: &str, next: Option<&str>) -> bool {
+    match language {
+        Language::PortuguesePt => {
+            if token == "a" {
+                // Bare `a` before a noun or possessive (`a Maria`, `a minha mãe`) is the
+                // feminine definite article; before indefinites/demonstratives/pronouns it is
+                // the preposition `a`.
+                return matches!(
+                    next,
+                    Some(
+                        "um" | "uma"
+                            | "uns"
+                            | "umas"
+                            | "este"
+                            | "esta"
+                            | "estes"
+                            | "estas"
+                            | "esse"
+                            | "essa"
+                            | "esses"
+                            | "essas"
+                            | "aquele"
+                            | "aquela"
+                            | "aqueles"
+                            | "aquelas"
+                            | "cada"
+                            | "todo"
+                            | "toda"
+                            | "todos"
+                            | "todas"
+                            | "quem"
+                            | "ninguém"
+                            | "alguém"
+                            | "ele"
+                            | "ela"
+                            | "eles"
+                            | "elas"
+                            | "você"
+                            | "vocês"
+                    )
+                );
+            }
+            matches!(
+                token,
+                "ao" | "aos"
+                    | "à"
+                    | "às"
+                    | "após"
+                    | "até"
+                    | "com"
+                    | "contra"
+                    | "de"
+                    | "do"
+                    | "da"
+                    | "dos"
+                    | "das"
+                    | "deste"
+                    | "desta"
+                    | "destes"
+                    | "destas"
+                    | "desse"
+                    | "dessa"
+                    | "desses"
+                    | "dessas"
+                    | "daquele"
+                    | "daquela"
+                    | "daqueles"
+                    | "daquelas"
+                    | "desde"
+                    | "durante"
+                    | "em"
+                    | "no"
+                    | "na"
+                    | "nos"
+                    | "nas"
+                    | "num"
+                    | "numa"
+                    | "nuns"
+                    | "numas"
+                    | "neste"
+                    | "nesta"
+                    | "nestes"
+                    | "nestas"
+                    | "nesse"
+                    | "nessa"
+                    | "nesses"
+                    | "nessas"
+                    | "naquele"
+                    | "naquela"
+                    | "naqueles"
+                    | "naquelas"
+                    | "entre"
+                    | "para"
+                    | "perante"
+                    | "por"
+                    | "pelo"
+                    | "pela"
+                    | "pelos"
+                    | "pelas"
+                    | "sem"
+                    | "sob"
+                    | "sobre"
+            )
+        },
+        Language::SpanishEs => matches!(
+            token,
+            "a" | "al"
+                | "ante"
+                | "bajo"
+                | "con"
+                | "contra"
+                | "de"
+                | "del"
+                | "desde"
+                | "durante"
+                | "en"
+                | "entre"
+                | "hacia"
+                | "hasta"
+                | "para"
+                | "por"
+                | "según"
+                | "sin"
+                | "sobre"
+                | "tras"
+        ),
+    }
+}
+
+fn is_pp_modifier(token: &str) -> bool {
+    matches!(
+        token,
+        "o" | "a"
+            | "os"
+            | "as"
+            | "um"
+            | "uma"
+            | "uns"
+            | "umas"
+            | "el"
+            | "la"
+            | "los"
+            | "las"
+            | "un"
+            | "una"
+            | "unos"
+            | "unas"
+            | "meu"
+            | "minha"
+            | "meus"
+            | "minhas"
+            | "teu"
+            | "tua"
+            | "teus"
+            | "tuas"
+            | "seu"
+            | "sua"
+            | "seus"
+            | "suas"
+            | "nosso"
+            | "nossa"
+            | "nossos"
+            | "nossas"
+            | "mi"
+            | "mis"
+            | "tu"
+            | "tus"
+            | "su"
+            | "sus"
+            | "nuestro"
+            | "nuestra"
+            | "nuestros"
+            | "nuestras"
+            | "este"
+            | "esta"
+            | "estes"
+            | "estas"
+            | "estos"
+            | "ese"
+            | "esa"
+            | "esos"
+            | "esas"
+            | "esse"
+            | "essa"
+            | "esses"
+            | "essas"
+            | "aquel"
+            | "aquella"
+            | "aquellos"
+            | "aquellas"
+            | "aquele"
+            | "aquela"
+            | "aqueles"
+            | "aquelas"
+            | "todo"
+            | "toda"
+            | "todos"
+            | "todas"
+            | "cada"
+            | "muito"
+            | "muita"
+            | "muitos"
+            | "muitas"
+            | "mucho"
+            | "mucha"
+            | "muchos"
+            | "muchas"
+            | "outro"
+            | "outra"
+            | "outros"
+            | "outras"
+            | "otro"
+            | "otra"
+            | "otros"
+            | "otras"
+            | "próximo"
+            | "próxima"
+            | "próximos"
+            | "próximas"
+            | "passado"
+            | "passada"
+            | "pasado"
+            | "pasada"
+            | "último"
+            | "última"
+            | "novo"
+            | "nova"
+            | "nuevo"
+            | "nueva"
+            | "velho"
+            | "velha"
+            | "viejo"
+            | "vieja"
+            | "grande"
+            | "gran"
+            | "pequeno"
+            | "pequena"
+            | "pequeño"
+            | "pequeña"
+            | "bom"
+            | "boa"
+            | "buen"
+            | "buena"
+            | "mesmo"
+            | "mesma"
+            | "mismo"
+            | "misma"
+            | "primeiro"
+            | "primeira"
+            | "primero"
+            | "primera"
+            | "dois"
+            | "duas"
+            | "três"
+            | "dos"
+            | "tres"
+            | "quatro"
+            | "cuatro"
+            | "cinco"
+            | "seis"
+            | "sete"
+            | "siete"
+            | "oito"
+            | "ocho"
+            | "nove"
+            | "nueve"
+            | "dez"
+            | "diez"
+            | "senhor"
+            | "senhora"
+            | "dona"
+            | "doutor"
+            | "doutora"
+            | "señor"
+            | "señora"
+            | "don"
+            | "doña"
+            | "doctor"
+            | "doctora"
+    )
+}
+
+fn is_nominative_only_pronoun(language: Language, token: &str) -> bool {
+    match language {
+        Language::PortuguesePt => matches!(token, "eu" | "tu"),
+        Language::SpanishEs => matches!(token, "yo" | "tú"),
+    }
+}
+
+/// Returns tokens from `text` that are not governed by a preposition and are
+/// not the temporal determiner `todos` in `todos os/as/los/las <noun>`.
+fn extract_non_prepositional_tokens(text: &str, language: Language) -> Vec<String> {
+    let tokens = tokenize(text);
+    let mut out = Vec::with_capacity(tokens.len());
+    let mut i = 0;
+    while i < tokens.len() {
+        let tok = tokens[i].as_str();
+        let next = tokens.get(i + 1).map(String::as_str);
+        if is_preposition(language, tok, next) {
+            i += 1;
+            while i < tokens.len() && is_pp_modifier(tokens[i].as_str()) {
+                i += 1;
+            }
+            if i < tokens.len() && !is_nominative_only_pronoun(language, tokens[i].as_str()) {
+                i += 1;
+            }
+            continue;
+        }
+        // `todos os dias` / `todos los días` uses `todos` as a determiner, not the 3pl subject pronoun.
+        if tok == "todos"
+            && matches!(
+                tokens.get(i + 1).map(String::as_str),
+                Some("os" | "as" | "los" | "las")
+            )
+        {
+            i += 2;
+            continue;
+        }
+        out.push(tokens[i].clone());
+        i += 1;
+    }
+    out
+}
+
+/// Extracts the leading non-prepositional tokens immediately after the blank
+/// in an inverted question (stopping at the first clause boundary or preposition).
+fn extract_leading_subject_after(sentence_after: &str, language: Language) -> Vec<String> {
+    let leading_clause = sentence_after
+        .split([',', ';', ':', '.', '?', '!'])
+        .next()
+        .unwrap_or(sentence_after);
+    let tokens = tokenize(leading_clause);
+    let mut out = Vec::new();
+    for (idx, tok) in tokens.iter().enumerate() {
+        let next = tokens.get(idx + 1).map(String::as_str);
+        if is_preposition(language, tok.as_str(), next) {
+            break;
+        }
+        out.push(tok.clone());
+    }
+    out
+}
+
+fn has_any_subject_token(language: Language, tokens: &[String]) -> bool {
+    match language {
+        Language::PortuguesePt => {
+            contains_any_token(tokens, &["eu", "tu", "nós"])
+                || contains_any_token(tokens, PT_THIRD_SINGULAR_SUBJECTS)
+                || contains_any_token(tokens, PT_THIRD_PLURAL_SUBJECTS)
+        },
+        Language::SpanishEs => {
+            contains_any_token(tokens, &["yo", "tú", "nosotros", "nosotras"])
+                || contains_any_token(tokens, ES_THIRD_SINGULAR_SUBJECTS)
+                || contains_any_token(tokens, ES_THIRD_PLURAL_SUBJECTS)
+        },
+    }
+}
+
+fn find_conflicting_subject_pronoun(
+    language: Language,
+    target_person: PersonNumber,
+    subject_tokens: &[String],
+) -> Option<&str> {
+    let pronouns_by_person: &[(PersonNumber, &[&str])] = match language {
+        Language::PortuguesePt => &[
+            (PersonNumber::FirstSingular, &["eu"]),
+            (PersonNumber::SecondSingular, &["tu"]),
+            (PersonNumber::ThirdSingular, &["ele", "ela", "você"]),
+            (PersonNumber::FirstPlural, &["nós"]),
+            (PersonNumber::ThirdPlural, &["eles", "elas", "vocês"]),
+        ],
+        Language::SpanishEs => &[
+            (PersonNumber::FirstSingular, &["yo"]),
+            (PersonNumber::SecondSingular, &["tú"]),
+            (PersonNumber::ThirdSingular, &["él", "ella", "usted"]),
+            (PersonNumber::FirstPlural, &["nosotros", "nosotras"]),
+            (PersonNumber::ThirdPlural, &["ellos", "ellas", "ustedes"]),
+        ],
+    };
+
+    for tok in subject_tokens {
+        for &(person, pronouns) in pronouns_by_person {
+            if person != target_person && pronouns.contains(&tok.as_str()) {
+                return Some(tok.as_str());
+            }
+        }
+    }
+    None
+}
+
+const PT_THIRD_SINGULAR_SUBJECTS: &[&str] = &[
+    "ele",
+    "ela",
+    "você",
+    "joão",
+    "maria",
+    "ana",
+    "pedro",
+    "carlos",
+    "sofia",
+    "inês",
+    "tiago",
+    "miguel",
+    "rita",
+    "pai",
+    "mãe",
+    "irmão",
+    "irmã",
+    "filho",
+    "filha",
+    "amigo",
+    "amiga",
+    "professor",
+    "professora",
+    "médico",
+    "médica",
+    "chefe",
+    "loja",
+    "comboio",
+    "autocarro",
+    "filme",
+    "aula",
+    "escola",
+    "criança",
+    "bebé",
+    "cão",
+    "gato",
+    "carro",
+    "livro",
+    "restaurante",
+    "hotel",
+    "empresa",
+    "quem",
+    "ninguém",
+    "alguém",
+    "senhor",
+    "senhora",
+    "vizinho",
+    "vizinha",
+    "tempo",
+    "preço",
+    "conta",
+    "água",
+    "sol",
+    "vento",
+    "avô",
+    "avó",
+    "marido",
+    "mulher",
+    "homem",
+    "rapaz",
+    "rapariga",
+    "aluno",
+    "aluna",
+    "cliente",
+    "gerente",
+    "avião",
+    "festa",
+    "curso",
+    "museu",
+    "regra",
+    "roupa",
+    "neve",
+    "programa",
+    "bilhete",
+    "diretor",
+    "sobrinha",
+    "bairro",
+    "motorista",
+];
+
+const PT_THIRD_PLURAL_SUBJECTS: &[&str] = &[
+    "eles",
+    "elas",
+    "vocês",
+    "pais",
+    "filhos",
+    "filhas",
+    "irmãos",
+    "irmãs",
+    "amigos",
+    "amigas",
+    "alunos",
+    "alunas",
+    "professores",
+    "crianças",
+    "pessoas",
+    "meninos",
+    "meninas",
+    "colegas",
+    "vizinhos",
+    "lojas",
+    "comboios",
+    "carros",
+    "clientes",
+    "turistas",
+    "cães",
+    "gatos",
+    "senhores",
+    "senhoras",
+    "todos",
+    "primos",
+    "primas",
+    "tradições",
+];
+
+const ES_THIRD_SINGULAR_SUBJECTS: &[&str] = &[
+    "él",
+    "ella",
+    "usted",
+    "juan",
+    "maría",
+    "ana",
+    "pedro",
+    "carlos",
+    "sofía",
+    "pablo",
+    "elena",
+    "lucía",
+    "miguel",
+    "javier",
+    "laura",
+    "david",
+    "carmen",
+    "padre",
+    "madre",
+    "hermano",
+    "hermana",
+    "hijo",
+    "hija",
+    "amigo",
+    "amiga",
+    "profesor",
+    "profesora",
+    "médico",
+    "médica",
+    "jefe",
+    "jefa",
+    "tienda",
+    "tren",
+    "autobús",
+    "película",
+    "clase",
+    "escuela",
+    "niño",
+    "niña",
+    "bebé",
+    "perro",
+    "gato",
+    "coche",
+    "libro",
+    "restaurante",
+    "hotel",
+    "empresa",
+    "quién",
+    "nadie",
+    "alguien",
+    "señor",
+    "señora",
+    "vecino",
+    "vecina",
+    "tiempo",
+    "precio",
+    "cuenta",
+    "agua",
+    "sol",
+    "viento",
+    "abuelo",
+    "abuela",
+    "marido",
+    "mujer",
+    "hombre",
+    "chico",
+    "chica",
+    "alumno",
+    "alumna",
+    "estudiante",
+    "cliente",
+    "director",
+    "directora",
+    "camarero",
+    "fiesta",
+    "familia",
+    "examen",
+    "biblioteca",
+    "regla",
+    "lluvia",
+    "mercado",
+    "barrio",
+    "piso",
+    "turista",
+    "jorge",
+    "isabel",
+    "programa",
+];
+
+const ES_THIRD_PLURAL_SUBJECTS: &[&str] = &[
+    "ellos",
+    "ellas",
+    "ustedes",
+    "padres",
+    "hijos",
+    "hijas",
+    "hermanos",
+    "hermanas",
+    "amigos",
+    "amigas",
+    "alumnos",
+    "alumnas",
+    "estudiantes",
+    "profesores",
+    "niños",
+    "niñas",
+    "personas",
+    "chicos",
+    "chicas",
+    "compañeros",
+    "vecinos",
+    "tiendas",
+    "trenes",
+    "coches",
+    "clientes",
+    "turistas",
+    "perros",
+    "gatos",
+    "señores",
+    "señoras",
+    "todos",
+    "fiestas",
+];
 
 fn contains_any_phrase(haystack: &str, phrases: &[&str]) -> bool {
     phrases.iter().any(|p| haystack.contains(p))
@@ -1292,6 +1790,135 @@ mod tests {
             v.verify_one(&no_person_cue),
             Err(ContextVerificationError::MissingPersonCue { .. })
         ));
+    }
+
+    #[test]
+    fn rejects_object_nouns_and_conflicting_subject_pronouns() {
+        let v = verifier();
+
+        // Explicit 1sg subject `yo` with a 3sg noun (`amigo`) inside a trailing prepositional phrase
+        // must NOT pass as a ThirdSingular context.
+        let conflicting_pronoun = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("hablar").unwrap(),
+            tense: TenseMood::EsPresenteIndicativo,
+            person: PersonNumber::ThirdSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos los días yo ".into(),
+            sentence_after: " con mi amigo.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&conflicting_pronoun),
+            Err(ContextVerificationError::ConflictingPersonCue {
+                person: PersonNumber::ThirdSingular,
+                ref cue,
+            }) if cue == "yo"
+        ));
+
+        // Prepositional object noun before or after the blank without a real subject must fail.
+        let pp_object_after = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("hablar").unwrap(),
+            tense: TenseMood::EsPresenteIndicativo,
+            person: PersonNumber::ThirdSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos los días ".into(),
+            sentence_after: " con mi amigo.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&pp_object_after),
+            Err(ContextVerificationError::MissingPersonCue {
+                person: PersonNumber::ThirdSingular,
+            })
+        ));
+
+        let pp_object_before = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("falar").unwrap(),
+            tense: TenseMood::PtPresenteIndicativo,
+            person: PersonNumber::ThirdSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos os dias com o meu amigo ".into(),
+            sentence_after: " português.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&pp_object_before),
+            Err(ContextVerificationError::MissingPersonCue {
+                person: PersonNumber::ThirdSingular,
+            })
+        ));
+
+        // Temporal quantifier `todos los días` must not satisfy ThirdPlural without a plural subject.
+        let todos_temporal = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("hablar").unwrap(),
+            tense: TenseMood::EsPresenteIndicativo,
+            person: PersonNumber::ThirdPlural,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos los días ".into(),
+            sentence_after: " español.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&todos_temporal),
+            Err(ContextVerificationError::MissingPersonCue {
+                person: PersonNumber::ThirdPlural,
+            })
+        ));
+
+        // Inverted questions with post-verbal subjects must still pass.
+        let inverted_pt = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("estar").unwrap(),
+            tense: TenseMood::PtFuturoIndicativo,
+            person: PersonNumber::ThirdSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Onde ".into(),
+            sentence_after: " o João a esta hora da noite?".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&inverted_pt).is_ok());
+
+        let inverted_es = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("oír").unwrap(),
+            tense: TenseMood::EsPreteritoPerfectoCompuesto,
+            person: PersonNumber::SecondSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "¿Hoy ".into(),
+            sentence_after: " tú esa música en la radio?".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&inverted_es).is_ok());
+
+        // Portuguese feminine definite article `a` (`a Maria`) must not be stripped as a preposition.
+        let pt_fem_article = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("trabalhar").unwrap(),
+            tense: TenseMood::PtPresenteIndicativo,
+            person: PersonNumber::ThirdSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Normalmente a Maria ".into(),
+            sentence_after: " num escritório.".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&pt_fem_article).is_ok());
+
+        // Existential `existir` with a post-verbal subject must pass.
+        let existential_es = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("existir").unwrap(),
+            tense: TenseMood::EsPresenteIndicativo,
+            person: PersonNumber::ThirdPlural,
+            cefr_level: CefrLevel::A2,
+            sentence_before: "En España siempre ".into(),
+            sentence_after: " muchas fiestas populares.".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&existential_es).is_ok());
     }
 
     #[test]
