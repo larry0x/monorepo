@@ -11,10 +11,6 @@
   <main>
     <header class="site-header">
       <h1><a href="/">practice-language</a></h1>
-      <nav class="lang-nav" aria-label="Languages">
-        <a href="/pt-pt" lang="pt-PT" data-lang-slug="pt-pt"{% if is_pt %} class="is-current"{% endif %}>Português europeu</a>
-        <a href="/es-es" lang="es-ES" data-lang-slug="es-es"{% if is_es %} class="is-current"{% endif %}>Español de España</a>
-      </nav>
     </header>
 
     <section id="view-config" aria-label="Quiz configurator">
@@ -26,11 +22,11 @@
           <div class="choice-row">
             <label class="choice">
               <input type="radio" name="language" value="portuguese-pt"{% if is_pt %} checked{% endif %}>
-              <span lang="pt-PT">Português europeu (pt-PT)</span>
+              <span lang="pt-PT">🇵🇹 português</span>
             </label>
             <label class="choice">
               <input type="radio" name="language" value="spanish-es"{% if is_es %} checked{% endif %}>
-              <span lang="es-ES">Español de España (es-ES)</span>
+              <span lang="es-ES">🇪🇸 español</span>
             </label>
           </div>
         </fieldset>
@@ -47,7 +43,7 @@
               <span>With context</span>
             </label>
           </div>
-          <p class="option-note">Without context prompts with infinitive, tense, pronoun, and grammatical label; with context prompts with a blanked sentence.</p>
+          <p id="mode-description" class="option-note">Given the infinitive, tense and mood, subject pronoun, and grammatical person and number, write the conjugated verb.</p>
         </fieldset>
 
         <fieldset class="option-group">
@@ -90,7 +86,6 @@
               </tbody>
             </table>
           </div>
-          <p class="option-note">Click any tense row or verb-category column heading to toggle that row or column.</p>
         </fieldset>
 
         <fieldset class="option-group">
@@ -105,7 +100,6 @@
               <span>A2</span>
             </label>
           </div>
-          <p class="option-note">Levels are cumulative: selecting A2 automatically includes and locks A1.</p>
         </fieldset>
 
         <fieldset class="option-group">
@@ -126,19 +120,19 @@
           </div>
         </fieldset>
 
-        <details class="advanced-options">
-          <summary>Advanced options</summary>
+        <fieldset class="option-group">
+          <legend>6. Advanced options</legend>
           <div class="advanced-body">
             <label class="choice">
               <input type="checkbox" id="opt-ignore-accents">
               <span>Ignore accents (for example, accept falamos for falámos)</span>
             </label>
             <div class="seed-field">
-              <label for="opt-seed">Random seed (optional; leave empty for random)</label>
+              <label for="opt-seed">Random seed</label>
               <input type="text" id="opt-seed" class="text-input" autocomplete="off" spellcheck="false" placeholder="Leave empty for random">
             </div>
           </div>
-        </details>
+        </fieldset>
 
         <div id="config-error" class="error-box" role="alert" hidden></div>
 
@@ -204,10 +198,6 @@
         </table>
       </div>
     </section>
-
-    <footer class="site-footer">
-      <p>Zero cookies · zero tracking · Apache-2.0</p>
-    </footer>
   </main>
 </body>
 </html>

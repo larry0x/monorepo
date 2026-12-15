@@ -134,4 +134,14 @@
     2,
     "retains all answers across grading retries",
   );
+
+  // 5. Dynamic mode description matches selected mode.
+  assert(
+    api.modeDescription("without_context").includes("subject pronoun"),
+    "without_context description mentions subject pronoun",
+  );
+  assert(
+    api.modeDescription("with_context").includes("incomplete sentence"),
+    "with_context description mentions incomplete sentence",
+  );
 })();
