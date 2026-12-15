@@ -82,6 +82,8 @@ pub enum ContextVerificationError {
     VocabularyCeilingExceeded { word: String, max_level: CefrLevel },
     #[error("sentence lacks an unambiguous temporal/syntactic cue for {tense:?}")]
     MissingTenseCue { tense: TenseMood },
+    #[error("sentence contains a conflicting temporal cue `{cue}` for {tense:?}")]
+    ConflictingTenseCue { tense: TenseMood, cue: String },
     #[error("sentence lacks an unambiguous subject/vocative cue for {person:?}")]
     MissingPersonCue { person: PersonNumber },
     #[error("sentence contains a conflicting subject/vocative cue `{cue}` for {person:?}")]
@@ -541,208 +543,170 @@ fn check_tense_and_person_cues(
     _is_reflexive: bool,
 ) -> Result<(), ContextVerificationError> {
     let full_lower = format!("{} {}", spec.sentence_before, spec.sentence_after).to_lowercase();
+    let tokens = tokenize(&full_lower);
+
+    if let Some(conflict) = find_conflicting_tense_cue(spec.tense, &tokens) {
+        return Err(ContextVerificationError::ConflictingTenseCue {
+            tense: spec.tense,
+            cue: conflict.to_owned(),
+        });
+    }
 
     let has_tense_cue = match spec.tense {
-        TenseMood::PtPresenteIndicativo => contains_any_phrase(
-            &full_lower,
+        TenseMood::PtPresenteIndicativo => contains_any_token_phrase(
+            &tokens,
             &[
-                "todos os dias",
-                "todas as manhãs",
-                "todas as tardes",
-                "todas as noites",
-                "todas as semanas",
-                "sempre",
-                "normalmente",
-                "geralmente",
-                "nunca",
-                "agora",
-                "hoje em dia",
-                "ainda hoje",
-                "frequentemente",
-                "muitas vezes",
-                "às vezes",
-                "aos sábados",
-                "aos domingos",
-                "neste momento",
-                "cada dia",
-                "de manhã",
-                "todos os anos",
-                "em portugal",
-                "no inverno",
-                "no verão",
+                &["todos", "os", "dias"],
+                &["todas", "as", "manhãs"],
+                &["todas", "as", "tardes"],
+                &["todas", "as", "noites"],
+                &["todas", "as", "semanas"],
+                &["sempre"],
+                &["normalmente"],
+                &["geralmente"],
+                &["nunca"],
+                &["agora"],
+                &["hoje", "em", "dia"],
+                &["ainda", "hoje"],
+                &["frequentemente"],
+                &["muitas", "vezes"],
+                &["às", "vezes"],
+                &["aos", "sábados"],
+                &["aos", "domingos"],
+                &["neste", "momento"],
+                &["cada", "dia"],
+                &["de", "manhã"],
+                &["todos", "os", "anos"],
+                &["em", "portugal"],
+                &["no", "inverno"],
+                &["no", "verão"],
             ],
         ),
-        TenseMood::PtPreteritoPerfeitoSimples => contains_any_phrase(
-            &full_lower,
-            &[
-                "ontem",
-                "anteontem",
-                "na semana passada",
-                "no mês passado",
-                "no ano passado",
-                "no domingo passado",
-                "no sábado passado",
-                "no verão passado",
-                "há dois dias",
-                "há três dias",
-                "esta manhã",
-                "em 2020",
-                "em 2022",
-                "em 2024",
-            ],
-        ),
-        TenseMood::PtPreteritoImperfeito => contains_any_phrase(
-            &full_lower,
-            &[
-                "quando era criança",
-                "quando eu era criança",
-                "quando era jovem",
-                "quando eu era jovem",
-                "quando éramos crianças",
-                "quando eram crianças",
-                "antigamente",
-                "dantes",
-                "naquela época",
-                "todos os verões",
-                "todos os invernos",
-                "antes,",
-                "enquanto",
-                "na infância",
-            ],
-        ),
-        TenseMood::PtFuturoIndicativo => contains_any_phrase(
-            &full_lower,
-            &[
-                "amanhã",
-                "na próxima semana",
-                "no próximo mês",
-                "no próximo ano",
-                "em breve",
-                "brevemente",
-                "daqui a",
-                "em 2030",
-                "onde ",
-                "quem ",
-                "que horas",
-                "quantos",
-                "mais tarde",
-            ],
-        ),
-        TenseMood::PtImperativoAfirmativo => {
-            full_lower.contains('!') || full_lower.contains("por favor")
+        TenseMood::PtPreteritoPerfeitoSimples => {
+            contains_any_token_phrase(&tokens, PT_COMPLETED_PAST_CUES)
+                || contains_any_token_phrase(&tokens, &[&["esta", "manhã"]])
         },
-        TenseMood::EsPresenteIndicativo => contains_any_phrase(
-            &full_lower,
+        TenseMood::PtPreteritoImperfeito => {
+            full_lower.contains("antes,")
+                || contains_any_token_phrase(&tokens, PT_HABITUAL_PAST_CUES)
+                || contains_any_token_phrase(
+                    &tokens,
+                    &[
+                        &["todos", "os", "verões"],
+                        &["todos", "os", "invernos"],
+                        &["enquanto"],
+                    ],
+                )
+        },
+        TenseMood::PtFuturoIndicativo => {
+            has_standalone_portuguese_tomorrow(&tokens)
+                || contains_any_token_phrase(&tokens, PT_FUTURE_ONLY_PHRASES)
+                || contains_any_token_phrase(
+                    &tokens,
+                    &[
+                        &["em", "breve"],
+                        &["brevemente"],
+                        &["daqui", "a"],
+                        &["onde"],
+                        &["quem"],
+                        &["que", "horas"],
+                        &["quantos"],
+                        &["mais", "tarde"],
+                    ],
+                )
+        },
+        TenseMood::PtImperativoAfirmativo => {
+            full_lower.contains('!') || contains_any_token_phrase(&tokens, &[&["por", "favor"]])
+        },
+        TenseMood::EsPresenteIndicativo => contains_any_token_phrase(
+            &tokens,
             &[
-                "todos los días",
-                "todas las mañanas",
-                "todas las tardes",
-                "todas las noches",
-                "todas las semanas",
-                "todos los meses",
-                "todos los lunes",
-                "siempre",
-                "normalmente",
-                "generalmente",
-                "habitualmente",
-                "nunca",
-                "a veces",
-                "muchas veces",
-                "frecuentemente",
-                "los sábados",
-                "los domingos",
-                "cada día",
-                "cada semana",
-                "actualmente",
-                "en españa",
-                "en invierno",
-                "en verano",
+                &["todos", "los", "días"],
+                &["todas", "las", "mañanas"],
+                &["todas", "las", "tardes"],
+                &["todas", "las", "noches"],
+                &["todas", "las", "semanas"],
+                &["todos", "los", "meses"],
+                &["todos", "los", "lunes"],
+                &["siempre"],
+                &["normalmente"],
+                &["generalmente"],
+                &["habitualmente"],
+                &["nunca"],
+                &["a", "veces"],
+                &["muchas", "veces"],
+                &["frecuentemente"],
+                &["los", "sábados"],
+                &["los", "domingos"],
+                &["cada", "día"],
+                &["cada", "semana"],
+                &["actualmente"],
+                &["en", "españa"],
+                &["en", "invierno"],
+                &["en", "verano"],
             ],
         ),
-        TenseMood::EsEstarGerundio => contains_any_phrase(
-            &full_lower,
+        TenseMood::EsEstarGerundio => {
+            full_lower.contains("mira,")
+                || full_lower.contains("escucha,")
+                || contains_any_token_phrase(
+                    &tokens,
+                    &[
+                        &["ahora", "mismo"],
+                        &["en", "este", "momento"],
+                        &["ahora"],
+                        &["todavía"],
+                    ],
+                )
+        },
+        TenseMood::EsPreteritoPerfectoCompuesto => contains_any_token_phrase(
+            &tokens,
             &[
-                "ahora mismo",
-                "en este momento",
-                "ahora,",
-                "ahora ",
-                "mira,",
-                "escucha,",
-                "todavía",
+                &["hoy"],
+                &["esta", "mañana"],
+                &["esta", "tarde"],
+                &["esta", "semana"],
+                &["este", "mes"],
+                &["este", "año"],
+                &["todavía", "no"],
+                &["ya"],
+                &["últimamente"],
+                &["alguna", "vez"],
+                &["nunca"],
             ],
         ),
-        TenseMood::EsPreteritoPerfectoCompuesto => contains_any_phrase(
-            &full_lower,
-            &[
-                "hoy",
-                "esta mañana",
-                "esta tarde",
-                "esta semana",
-                "este mes",
-                "este año",
-                "todavía no",
-                "ya ",
-                "últimamente",
-                "alguna vez",
-                "nunca",
-            ],
-        ),
-        TenseMood::EsPreteritoIndefinido => contains_any_phrase(
-            &full_lower,
-            &[
-                "ayer",
-                "anteayer",
-                "anoche",
-                "la semana pasada",
-                "el mes pasado",
-                "el año pasado",
-                "el domingo pasado",
-                "el sábado pasado",
-                "el verano pasado",
-                "hace dos días",
-                "hace tres días",
-                "en 2020",
-                "en 2022",
-                "en 2024",
-            ],
-        ),
-        TenseMood::EsPreteritoImperfecto => contains_any_phrase(
-            &full_lower,
-            &[
-                "cuando era niño",
-                "cuando era niña",
-                "cuando era joven",
-                "cuando éramos niños",
-                "cuando eran niños",
-                "antiguamente",
-                "en aquella época",
-                "todos los veranos",
-                "todos los inviernos",
-                "antes,",
-                "mientras",
-                "en la infancia",
-                "de niño",
-                "de niña",
-            ],
-        ),
-        TenseMood::EsFuturoSimple => contains_any_phrase(
-            &full_lower,
-            &[
-                "mañana",
-                "la próxima semana",
-                "el próximo mes",
-                "el próximo año",
-                "pronto",
-                "dentro de",
-                "en 2030",
-                "más tarde",
-                "dónde ",
-                "quién ",
-                "qué hora",
-            ],
-        ),
+        TenseMood::EsPreteritoIndefinido => {
+            contains_any_token_phrase(&tokens, ES_COMPLETED_PAST_CUES)
+        },
+        TenseMood::EsPreteritoImperfecto => {
+            full_lower.contains("antes,")
+                || contains_any_token_phrase(&tokens, ES_HABITUAL_PAST_CUES)
+                || contains_any_token_phrase(
+                    &tokens,
+                    &[
+                        &["todos", "los", "veranos"],
+                        &["todos", "los", "inviernos"],
+                        &["mientras"],
+                    ],
+                )
+        },
+        TenseMood::EsFuturoSimple => {
+            has_standalone_spanish_tomorrow(&tokens)
+                || contains_any_token_phrase(&tokens, ES_FUTURE_ONLY_PHRASES)
+                || contains_any_token_phrase(
+                    &tokens,
+                    &[
+                        &["pronto"],
+                        &["dentro", "de"],
+                        &["más", "tarde"],
+                        &["dónde"],
+                        &["quién"],
+                        &["qué", "hora"],
+                    ],
+                )
+        },
         TenseMood::EsImperativoAfirmativo => {
-            full_lower.contains('!') || full_lower.contains("por favor")
+            full_lower.contains('!') || contains_any_token_phrase(&tokens, &[&["por", "favor"]])
         },
     };
 
@@ -753,6 +717,215 @@ fn check_tense_and_person_cues(
     check_person_cues(spec)?;
 
     Ok(())
+}
+
+const PT_COMPLETED_PAST_CUES: &[&[&str]] = &[
+    &["ontem"],
+    &["anteontem"],
+    &["na", "semana", "passada"],
+    &["no", "mês", "passado"],
+    &["no", "ano", "passado"],
+    &["no", "domingo", "passado"],
+    &["no", "sábado", "passado"],
+    &["no", "verão", "passado"],
+    &["há", "dois", "dias"],
+    &["há", "três", "dias"],
+    &["em", "2020"],
+    &["em", "2022"],
+    &["em", "2024"],
+];
+
+const PT_HABITUAL_PAST_CUES: &[&[&str]] = &[
+    &["quando", "era", "criança"],
+    &["quando", "eu", "era", "criança"],
+    &["quando", "era", "jovem"],
+    &["quando", "eu", "era", "jovem"],
+    &["quando", "éramos", "crianças"],
+    &["quando", "eram", "crianças"],
+    &["antigamente"],
+    &["dantes"],
+    &["naquela", "época"],
+    &["na", "infância"],
+];
+
+const PT_FUTURE_ONLY_PHRASES: &[&[&str]] = &[
+    &["na", "próxima", "semana"],
+    &["no", "próximo", "mês"],
+    &["no", "próximo", "ano"],
+    &["em", "2030"],
+];
+
+const ES_COMPLETED_PAST_CUES: &[&[&str]] = &[
+    &["ayer"],
+    &["anteayer"],
+    &["anoche"],
+    &["la", "semana", "pasada"],
+    &["el", "mes", "pasado"],
+    &["el", "año", "pasado"],
+    &["el", "domingo", "pasado"],
+    &["el", "sábado", "pasado"],
+    &["el", "verano", "pasado"],
+    &["hace", "dos", "días"],
+    &["hace", "tres", "días"],
+    &["en", "2020"],
+    &["en", "2022"],
+    &["en", "2024"],
+];
+
+const ES_HABITUAL_PAST_CUES: &[&[&str]] = &[
+    &["cuando", "era", "niño"],
+    &["cuando", "era", "niña"],
+    &["cuando", "era", "joven"],
+    &["cuando", "éramos", "niños"],
+    &["cuando", "eran", "niños"],
+    &["antiguamente"],
+    &["en", "aquella", "época"],
+    &["en", "la", "infancia"],
+    &["de", "niño"],
+    &["de", "niña"],
+];
+
+const ES_FUTURE_ONLY_PHRASES: &[&[&str]] = &[
+    &["la", "próxima", "semana"],
+    &["el", "próximo", "mes"],
+    &["el", "próximo", "año"],
+    &["en", "2030"],
+];
+
+/// Returns `true` when `mañana` appears as the standalone adverb "tomorrow",
+/// excluding noun uses ("morning", such as `por la mañana`, `esta mañana`,
+/// `de la mañana`) and deadline prepositional phrases (`para mañana`, `hasta mañana`).
+fn has_standalone_spanish_tomorrow(tokens: &[String]) -> bool {
+    tokens.iter().enumerate().any(|(idx, tok)| {
+        if tok != "mañana" {
+            return false;
+        }
+        let prev = idx
+            .checked_sub(1)
+            .and_then(|p| tokens.get(p))
+            .map(String::as_str);
+        !matches!(
+            prev,
+            Some(
+                "la" | "esta"
+                    | "esa"
+                    | "aquella"
+                    | "cada"
+                    | "una"
+                    | "toda"
+                    | "otra"
+                    | "buena"
+                    | "primera"
+                    | "última"
+                    | "próxima"
+                    | "pasada"
+                    | "mi"
+                    | "tu"
+                    | "su"
+                    | "nuestra"
+                    | "para"
+                    | "hasta"
+            )
+        )
+    })
+}
+
+/// Returns `true` when `amanhã` appears as the standalone adverb "tomorrow",
+/// excluding deadline prepositional phrases (`para amanhã`, `até amanhã`).
+fn has_standalone_portuguese_tomorrow(tokens: &[String]) -> bool {
+    tokens.iter().enumerate().any(|(idx, tok)| {
+        if tok != "amanhã" {
+            return false;
+        }
+        let prev = idx
+            .checked_sub(1)
+            .and_then(|p| tokens.get(p))
+            .map(String::as_str);
+        !matches!(prev, Some("para" | "até"))
+    })
+}
+
+fn find_conflicting_tense_cue(tense: TenseMood, tokens: &[String]) -> Option<String> {
+    match tense {
+        TenseMood::PtPresenteIndicativo => find_first_token_phrase(tokens, PT_COMPLETED_PAST_CUES)
+            .or_else(|| find_first_token_phrase(tokens, PT_HABITUAL_PAST_CUES))
+            .or_else(|| find_pt_future_cue(tokens)),
+        TenseMood::PtPreteritoPerfeitoSimples => find_pt_future_cue(tokens)
+            .or_else(|| find_first_token_phrase(tokens, &[&["neste", "momento"]])),
+        TenseMood::PtPreteritoImperfeito => find_pt_future_cue(tokens)
+            .or_else(|| find_first_token_phrase(tokens, &[&["neste", "momento"]])),
+        TenseMood::PtFuturoIndicativo => find_first_token_phrase(tokens, PT_COMPLETED_PAST_CUES)
+            .or_else(|| find_first_token_phrase(tokens, PT_HABITUAL_PAST_CUES))
+            .or_else(|| find_first_token_phrase(tokens, &[&["neste", "momento"]])),
+        TenseMood::PtImperativoAfirmativo => {
+            find_first_token_phrase(tokens, PT_COMPLETED_PAST_CUES)
+                .or_else(|| find_first_token_phrase(tokens, PT_HABITUAL_PAST_CUES))
+                .or_else(|| find_pt_future_cue(tokens))
+        },
+        TenseMood::EsPresenteIndicativo => find_first_token_phrase(tokens, ES_COMPLETED_PAST_CUES)
+            .or_else(|| find_first_token_phrase(tokens, ES_HABITUAL_PAST_CUES))
+            .or_else(|| find_es_future_cue(tokens)),
+        TenseMood::EsEstarGerundio => find_first_token_phrase(tokens, ES_COMPLETED_PAST_CUES)
+            .or_else(|| find_first_token_phrase(tokens, ES_HABITUAL_PAST_CUES))
+            .or_else(|| find_es_future_cue(tokens)),
+        TenseMood::EsPreteritoPerfectoCompuesto => {
+            find_first_token_phrase(tokens, ES_COMPLETED_PAST_CUES)
+                .or_else(|| find_first_token_phrase(tokens, ES_HABITUAL_PAST_CUES))
+                .or_else(|| find_es_future_cue(tokens))
+        },
+        TenseMood::EsPreteritoIndefinido => find_es_future_cue(tokens).or_else(|| {
+            find_first_token_phrase(tokens, &[&["ahora", "mismo"], &["en", "este", "momento"]])
+        }),
+        TenseMood::EsPreteritoImperfecto => find_es_future_cue(tokens).or_else(|| {
+            find_first_token_phrase(tokens, &[&["ahora", "mismo"], &["en", "este", "momento"]])
+        }),
+        TenseMood::EsFuturoSimple => find_first_token_phrase(tokens, ES_COMPLETED_PAST_CUES)
+            .or_else(|| find_first_token_phrase(tokens, ES_HABITUAL_PAST_CUES))
+            .or_else(|| {
+                find_first_token_phrase(tokens, &[&["ahora", "mismo"], &["en", "este", "momento"]])
+            }),
+        TenseMood::EsImperativoAfirmativo => {
+            find_first_token_phrase(tokens, ES_COMPLETED_PAST_CUES)
+                .or_else(|| find_first_token_phrase(tokens, ES_HABITUAL_PAST_CUES))
+                .or_else(|| find_es_future_cue(tokens))
+        },
+    }
+}
+
+fn find_pt_future_cue(tokens: &[String]) -> Option<String> {
+    if has_standalone_portuguese_tomorrow(tokens) {
+        return Some("amanhã".to_owned());
+    }
+    find_first_token_phrase(tokens, PT_FUTURE_ONLY_PHRASES)
+}
+
+fn find_es_future_cue(tokens: &[String]) -> Option<String> {
+    if has_standalone_spanish_tomorrow(tokens) {
+        return Some("mañana".to_owned());
+    }
+    find_first_token_phrase(tokens, ES_FUTURE_ONLY_PHRASES)
+}
+
+fn contains_token_sequence(tokens: &[String], phrase: &[&str]) -> bool {
+    if phrase.is_empty() || phrase.len() > tokens.len() {
+        return false;
+    }
+    tokens
+        .windows(phrase.len())
+        .any(|window| window.iter().zip(phrase.iter()).all(|(a, b)| a == b))
+}
+
+fn contains_any_token_phrase(tokens: &[String], phrases: &[&[&str]]) -> bool {
+    phrases
+        .iter()
+        .any(|phrase| contains_token_sequence(tokens, phrase))
+}
+
+fn find_first_token_phrase(tokens: &[String], phrases: &[&[&str]]) -> Option<String> {
+    phrases
+        .iter()
+        .find(|phrase| contains_token_sequence(tokens, phrase))
+        .map(|phrase| phrase.join(" "))
 }
 
 fn check_person_cues(spec: &ContextQuestionSpec) -> Result<(), ContextVerificationError> {
@@ -1575,10 +1748,6 @@ const ES_THIRD_PLURAL_SUBJECTS: &[&str] = &[
     "fiestas",
 ];
 
-fn contains_any_phrase(haystack: &str, phrases: &[&str]) -> bool {
-    phrases.iter().any(|p| haystack.contains(p))
-}
-
 fn contains_any_token(tokens: &[String], candidates: &[&str]) -> bool {
     tokens.iter().any(|t| candidates.contains(&t.as_str()))
 }
@@ -1919,6 +2088,112 @@ mod tests {
             answer_override: None,
         };
         assert!(v.verify_one(&existential_es).is_ok());
+    }
+
+    #[test]
+    fn disambiguates_morning_vs_tomorrow_and_rejects_conflicting_temporal_cues() {
+        let v = verifier();
+
+        // `Ayer por la mañana` means "yesterday morning" and must NOT pass as EsFuturoSimple.
+        let yesterday_morning_future = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("estudiar").unwrap(),
+            tense: TenseMood::EsFuturoSimple,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Ayer por la mañana yo ".into(),
+            sentence_after: " en casa.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&yesterday_morning_future),
+            Err(ContextVerificationError::ConflictingTenseCue {
+                tense: TenseMood::EsFuturoSimple,
+                ref cue,
+            }) if cue == "ayer"
+        ));
+
+        // Even without `ayer`, `por la mañana` ("in the morning") is not a future cue.
+        let morning_only_future = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("estudiar").unwrap(),
+            tense: TenseMood::EsFuturoSimple,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Por la mañana yo ".into(),
+            sentence_after: " en casa.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&morning_only_future),
+            Err(ContextVerificationError::MissingTenseCue {
+                tense: TenseMood::EsFuturoSimple,
+            })
+        ));
+
+        // Standalone `Mañana` ("tomorrow") IS a valid future cue, including `Mañana por la mañana`.
+        let tomorrow_future = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("estudiar").unwrap(),
+            tense: TenseMood::EsFuturoSimple,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Mañana por la mañana yo ".into(),
+            sentence_after: " en casa.".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&tomorrow_future).is_ok());
+
+        // `Ayer` conflicts with European Spanish `Pretérito perfecto compuesto`.
+        let ayer_perfecto = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("hablar").unwrap(),
+            tense: TenseMood::EsPreteritoPerfectoCompuesto,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Ayer hoy yo ".into(),
+            sentence_after: " con mi madre.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&ayer_perfecto),
+            Err(ContextVerificationError::ConflictingTenseCue {
+                tense: TenseMood::EsPreteritoPerfectoCompuesto,
+                ref cue,
+            }) if cue == "ayer"
+        ));
+
+        // `Amanhã` conflicts with Portuguese `Pretérito perfeito simples`.
+        let amanha_past = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("falar").unwrap(),
+            tense: TenseMood::PtPreteritoPerfeitoSimples,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Ontem e amanhã eu ".into(),
+            sentence_after: " com o professor.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&amanha_past),
+            Err(ContextVerificationError::ConflictingTenseCue {
+                tense: TenseMood::PtPreteritoPerfeitoSimples,
+                ref cue,
+            }) if cue == "amanhã"
+        ));
+
+        // `para mañana` as a deadline phrase in an imperative must still pass.
+        let imperative_deadline = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("preparar").unwrap(),
+            tense: TenseMood::EsImperativoAfirmativo,
+            person: PersonNumber::ThirdSingular,
+            cefr_level: CefrLevel::A2,
+            sentence_before: "Señor Martínez, por favor, ".into(),
+            sentence_after: " los documentos para mañana.".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&imperative_deadline).is_ok());
     }
 
     #[test]
