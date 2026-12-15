@@ -1491,6 +1491,19 @@ fn is_conjunction(token: &str) -> bool {
     matches!(token, "e" | "y" | "ou" | "o" | "mas" | "pero")
 }
 
+fn is_quantified_plural_oblique_pronoun(
+    language: Language,
+    quantifier: &str,
+    pronoun: &str,
+) -> bool {
+    match (language, quantifier) {
+        (Language::PortuguesePt, "todos") => matches!(pronoun, "eles" | "nós" | "vocês"),
+        (Language::PortuguesePt, "todas") => matches!(pronoun, "elas" | "vocês"),
+        (Language::SpanishEs, "todos") => matches!(pronoun, "ellos" | "nosotros" | "ustedes"),
+        (Language::SpanishEs, "todas") => matches!(pronoun, "ellas" | "nosotras" | "ustedes"),
+        _ => false,
+    }
+}
 fn is_nominative_only_pronoun(language: Language, token: &str) -> bool {
     match language {
         Language::PortuguesePt => matches!(token, "eu" | "tu"),
@@ -1605,10 +1618,10 @@ fn consume_prepositional_phrase(tokens: &[String], start: usize, language: Langu
     }
 
     let mut i = start + 1;
-    let mut had_modifier = false;
+    let mut last_modifier: Option<&str> = None;
     while i < tokens.len() && is_pp_modifier(tokens[i].as_str()) {
+        last_modifier = Some(tokens[i].as_str());
         i += 1;
-        had_modifier = true;
     }
 
     // Handle a plural cardinal numeral quantifying a PP noun (for example, `durante dos horas`),
@@ -1633,10 +1646,12 @@ fn consume_prepositional_phrase(tokens: &[String], start: usize, language: Langu
     if let Some(head) = tokens.get(i) {
         let head_str = head.as_str();
         let next = tokens.get(i + 1).map(String::as_str);
-        let blocked_pronoun = if had_modifier {
-            is_subject_pronoun(language, head_str)
-        } else {
-            is_nominative_only_pronoun(language, head_str)
+        let blocked_pronoun = match last_modifier {
+            Some(modifier) => {
+                is_subject_pronoun(language, head_str)
+                    && !is_quantified_plural_oblique_pronoun(language, modifier, head_str)
+            },
+            None => is_nominative_only_pronoun(language, head_str),
         };
         if !blocked_pronoun && !is_preposition(language, head_str, next) {
             i += 1;
@@ -2413,6 +2428,64 @@ mod tests {
             answer_override: None,
         };
         assert!(v.verify_one(&es_before_eight_name).is_ok());
+
+        // Quantified plural object pronouns inside a PP (`con todos ellos`, `com todas elas`)
+        // belong to the PP and must NOT trigger a conflicting subject cue.
+        let es_quantified_object_pronoun = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("hablar").unwrap(),
+            tense: TenseMood::EsPresenteIndicativo,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos los días con todos ellos yo ".into(),
+            sentence_after: " español.".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&es_quantified_object_pronoun).is_ok());
+
+        let pt_quantified_object_pronoun = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("falar").unwrap(),
+            tense: TenseMood::PtPresenteIndicativo,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos os dias com todas elas eu ".into(),
+            sentence_after: " português.".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&pt_quantified_object_pronoun).is_ok());
+
+        // A singular subject pronoun after standalone `para todos` ("for everyone, she ...")
+        // does not agree with plural `todos` and must remain the clause subject.
+        let es_para_todos_ella = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("trabajar").unwrap(),
+            tense: TenseMood::EsPresenteIndicativo,
+            person: PersonNumber::ThirdSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos los días para todos ella ".into(),
+            sentence_after: " en casa.".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&es_para_todos_ella).is_ok());
+
+        // `con todos ellos` alone without a clause subject must NOT satisfy ThirdPlural.
+        let es_quantified_pp_only = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("hablar").unwrap(),
+            tense: TenseMood::EsPresenteIndicativo,
+            person: PersonNumber::ThirdPlural,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos los días con todos ellos ".into(),
+            sentence_after: " español.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&es_quantified_pp_only),
+            Err(ContextVerificationError::MissingPersonCue {
+                person: PersonNumber::ThirdPlural,
+            })
+        ));
     }
 
     #[test]
