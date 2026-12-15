@@ -144,4 +144,27 @@
     api.modeDescription("with_context").includes("incomplete sentence"),
     "with_context description mentions incomplete sentence",
   );
+
+  // 6. Header breadcrumb segments for configurator vs active quiz.
+  const cfgCrumbs = api.breadcrumbSegments("config");
+  assertEq(cfgCrumbs.length, 2, "configurator has 2 breadcrumb segments");
+  assertEq(cfgCrumbs[0].text, "practice-language", "first segment title");
+  assertEq(cfgCrumbs[0].href, "/", "first segment links to landing page");
+  assertEq(cfgCrumbs[1].text, "Conjugations", "second segment title");
+  assertEq(
+    cfgCrumbs[1].href,
+    null,
+    "current Conjugations segment is not a link",
+  );
+
+  const quizCrumbs = api.breadcrumbSegments("quiz");
+  assertEq(quizCrumbs.length, 3, "quiz has 3 breadcrumb segments");
+  assertEq(quizCrumbs[0].href, "/", "quiz breadcrumb links to landing page");
+  assertEq(
+    quizCrumbs[1].href,
+    "/conjugations",
+    "quiz Conjugations breadcrumb links to /conjugations",
+  );
+  assertEq(quizCrumbs[2].text, "Quiz", "third segment title");
+  assertEq(quizCrumbs[2].href, null, "current Quiz segment is not a link");
 })();

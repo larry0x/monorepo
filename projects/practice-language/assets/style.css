@@ -101,6 +101,25 @@ input:focus-visible {
   outline-offset: 2px;
 }
 
+ul.exercise-list {
+  margin: 1rem 0;
+  padding-left: 1.5rem;
+}
+
+ul.exercise-list li a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.25rem 0;
+}
+
+.exercise-subtitle {
+  margin: 0;
+  font-size: 0.9rem;
+  color: #333333;
+}
+
 .option-group {
   margin: 1rem 0;
   padding: 0.75rem 0.9rem;

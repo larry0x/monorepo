@@ -104,9 +104,9 @@ Classification is evaluated at the **individual conjugation-slot level** `(verb,
 
 ## 3. User Experience and Application Flow
 
-### 3.1 Welcome and Configurator Pages (`/`, `/pt-pt`, `/es-es`)
+### 3.1 Landing and Configurator Pages (`/`, `/conjugations`, `/conjugations/pt-pt`, `/conjugations/es-es`)
 
-The configurator presents the following options before the **Start quiz** action control:
+The landing page (`/`) displays an unordered list of available practice exercises (currently linking to `/conjugations`) with a plain header title (`practice-language`). The conjugation configurator (`/conjugations`) uses a breadcrumb header (`practice-language > Conjugations`, expanding to `practice-language > Conjugations > Quiz` during an active quiz) and presents the following options before the **Start quiz** action control:
 
 1. **Language:** European Portuguese or European Spanish. Switching languages dynamically updates the conjugation table rows, native-language labels, and accent keypad configuration.
 2. **Mode:**

@@ -21,7 +21,7 @@ use crate::prng;
 use crate::quiz::{
     self, GradedAnswer, QuestionRecord, QuizError, QuizOptions, SessionSummary, SubmittedAnswer,
 };
-use crate::views::ConfiguratorTemplate;
+use crate::views::{ConfiguratorTemplate, LandingTemplate};
 
 /// Shared application state for the monolith Axum HTTP server.
 #[derive(Clone)]
@@ -74,7 +74,10 @@ impl AppState {
 /// and strictly read-only unauthenticated quiz lifecycle routes.
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route("/", get(index_page))
+        .route("/", get(landing_page))
+        .route("/conjugations", get(portuguese_page))
+        .route("/conjugations/pt-pt", get(portuguese_page))
+        .route("/conjugations/es-es", get(spanish_page))
         .route("/pt-pt", get(portuguese_page))
         .route("/es-es", get(spanish_page))
         .route("/healthz", get(healthz))
@@ -179,8 +182,11 @@ impl IntoResponse for ApiError {
     }
 }
 
-async fn index_page(State(state): State<AppState>) -> Result<Html<String>, ApiError> {
-    render_configurator_page(&state, Language::PortuguesePt).await
+async fn landing_page() -> Result<Html<String>, ApiError> {
+    let html = LandingTemplate
+        .render()
+        .map_err(|e| ApiError::internal(format!("failed to render landing template: {e}")))?;
+    Ok(Html(html))
 }
 
 async fn portuguese_page(State(state): State<AppState>) -> Result<Html<String>, ApiError> {
@@ -963,8 +969,56 @@ mod tests {
         let (app, state) = seeded_app();
         let initial_changes = state.db_total_changes();
 
+        // Verify landing page `/` lists Conjugations in an ordered list with a plain text title.
+        let landing_res = app
+            .clone()
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(landing_res.status(), StatusCode::OK);
+        assert!(landing_res.headers().get(header::SET_COOKIE).is_none());
+        assert_eq!(
+            landing_res.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/html; charset=utf-8"
+        );
+        let landing_html = String::from_utf8(
+            landing_res
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert_eq!(landing_html.matches("<h1>").count(), 1);
+        assert!(landing_html.contains("<h1>practice-language</h1>"));
+        assert!(!landing_html.contains("<a href=\"/\">practice-language</a>"));
+        assert!(landing_html.contains("<ul class=\"exercise-list\">"));
+        assert!(landing_html.contains("<a href=\"/conjugations\">Conjugations</a>"));
+        assert!(landing_html.contains("Focused verb conjugation practice via keyboard typing."));
+        assert!(!landing_html.contains("http://"));
+        assert!(!landing_html.contains("https://"));
+
         for (uri, expected_tense, forbidden_tense, expected_bcp47) in [
-            ("/", "Presente do indicativo", "Estar + gerundio", "pt-PT"),
+            (
+                "/conjugations",
+                "Presente do indicativo",
+                "Estar + gerundio",
+                "pt-PT",
+            ),
+            (
+                "/conjugations/pt-pt",
+                "Pretérito perfeito simples",
+                "Pretérito indefinido",
+                "pt-PT",
+            ),
+            (
+                "/conjugations/es-es",
+                "Estar + gerundio",
+                "Presente do indicativo",
+                "es-ES",
+            ),
             (
                 "/pt-pt",
                 "Pretérito perfeito simples",
@@ -993,7 +1047,10 @@ mod tests {
             let bytes = res.into_body().collect().await.unwrap().to_bytes();
             let html = String::from_utf8(bytes.to_vec()).unwrap();
 
-            assert_eq!(html.matches("<h1>").count(), 1, "exactly one <h1> on {uri}");
+            assert_eq!(html.matches("<h1").count(), 1, "exactly one <h1> on {uri}");
+            assert!(html.contains(
+                "<h1 id=\"page-breadcrumb\"><a href=\"/\">practice-language</a> &gt; Conjugations</h1>"
+            ));
             assert!(html.contains(
                 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             ));
@@ -1021,6 +1078,9 @@ mod tests {
             assert!(!html.contains("<nav class=\"lang-nav\""));
             assert!(!html.contains("<details"));
             assert!(!html.contains("<footer"));
+            assert!(!html.contains("id=\"quiz-quit-btn\""));
+            assert!(!html.contains("Focused verb conjugation practice via keyboard typing."));
+            assert!(html.contains("id=\"quiz-feedback-detail\" class=\"feedback-detail\" hidden"));
             assert!(html.contains("id=\"cefr-a1\""));
             assert!(html.contains("id=\"cefr-a2\""));
             assert!(html.contains("id=\"view-quiz\""));

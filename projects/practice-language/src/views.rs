@@ -4,6 +4,11 @@ use askama::Template;
 
 use crate::domain::{Language, TenseMood, VerbCategory};
 
+/// Server-side rendered landing page (`/`) listing available practice exercises.
+#[derive(Template)]
+#[template(path = "landing.html.j2", escape = "html")]
+pub struct LandingTemplate;
+
 /// Column header metadata rendered in the conjugation configurator table.
 pub struct CategoryHeaderView {
     pub api_key: &'static str,
