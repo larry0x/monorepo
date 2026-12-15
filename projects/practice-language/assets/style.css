@@ -189,6 +189,10 @@ table.plain-table tbody th {
   font-weight: normal;
 }
 
+table.matrix-table {
+  margin: 0;
+}
+
 table.matrix-table td {
   padding: 0;
   text-align: center;
