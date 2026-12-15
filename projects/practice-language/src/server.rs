@@ -1107,7 +1107,7 @@ mod tests {
     }
 
     #[test]
-    fn vanilla_js_behavior_suite_passes_when_js_runtime_available() {
+    fn vanilla_js_behavior_suite_passes() {
         use std::path::Path;
         use std::process::Command;
 
@@ -1115,20 +1115,17 @@ mod tests {
         let app_js = manifest_dir.join("assets/app.js");
         let test_js = manifest_dir.join("assets/app_test.js");
 
-        let jsc =
-            Path::new("/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc");
-        if jsc.exists() {
-            let output = Command::new(jsc)
-                .arg(&app_js)
-                .arg(&test_js)
-                .output()
-                .expect("failed to invoke JavaScriptCore");
-            assert!(
-                output.status.success(),
-                "JS behavior tests failed:\nstdout: {}\nstderr: {}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
-            );
-        }
+        let output = Command::new("qjs")
+            .arg("-I")
+            .arg(&app_js)
+            .arg(&test_js)
+            .output()
+            .expect("failed to invoke `qjs` (QuickJS is provided by `nix develop`)");
+        assert!(
+            output.status.success(),
+            "JS behavior tests failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
     }
 }

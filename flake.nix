@@ -44,6 +44,9 @@
               # biome.json and tsconfig.json are JSON, which Biome checks.
               pkgs.biome
 
+              # Portable JavaScript runtime for running browser-logic unit tests in CI.
+              pkgs.quickjs
+
               # The Rust toolchain: four packages built from one rustc
               # release, so their versions cannot skew; bump with
               # `just bump-tools`. cargo does not pull in the compiler by
