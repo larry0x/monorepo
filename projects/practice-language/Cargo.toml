@@ -17,6 +17,7 @@ name = "dataset-builder"
 path = "src/bin/dataset_builder.rs"
 
 [dependencies]
+askama                = { workspace = true, features = ["derive", "std"] }
 axum                  = { workspace = true, features = ["http1", "json", "matched-path", "query", "tokio"] }
 clap                  = { workspace = true, features = ["derive", "env", "error-context", "help", "std", "suggestions", "usage"] }
 getrandom             = { workspace = true }

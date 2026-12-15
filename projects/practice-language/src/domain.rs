@@ -80,6 +80,13 @@ impl Language {
         }
     }
 
+    pub const fn api_key(self) -> &'static str {
+        match self {
+            Self::PortuguesePt => "portuguese-pt",
+            Self::SpanishEs => "spanish-es",
+        }
+    }
+
     pub fn from_slug(slug: &str) -> Result<Self, DomainError> {
         match slug {
             "pt-pt" | "portuguese-pt" => Ok(Self::PortuguesePt),
@@ -281,6 +288,23 @@ impl TenseMood {
         }
     }
 
+    pub const fn api_key(self) -> &'static str {
+        match self {
+            Self::PtPresenteIndicativo => "pt_presente_indicativo",
+            Self::PtPreteritoPerfeitoSimples => "pt_preterito_perfeito_simples",
+            Self::PtPreteritoImperfeito => "pt_preterito_imperfeito",
+            Self::PtImperativoAfirmativo => "pt_imperativo_afirmativo",
+            Self::PtFuturoIndicativo => "pt_futuro_indicativo",
+            Self::EsPresenteIndicativo => "es_presente_indicativo",
+            Self::EsEstarGerundio => "es_estar_gerundio",
+            Self::EsPreteritoPerfectoCompuesto => "es_preterito_perfecto_compuesto",
+            Self::EsPreteritoIndefinido => "es_preterito_indefinido",
+            Self::EsPreteritoImperfecto => "es_preterito_imperfecto",
+            Self::EsFuturoSimple => "es_futuro_simple",
+            Self::EsImperativoAfirmativo => "es_imperativo_afirmativo",
+        }
+    }
+
     pub const fn is_imperative(self) -> bool {
         matches!(
             self,
@@ -471,6 +495,16 @@ impl VerbCategory {
             Self::RegularIr => "-ir",
             Self::RecurringIrregular => "Recurring irregular",
             Self::NonRecurringIrregular => "Non-recurring irregular",
+        }
+    }
+
+    pub const fn api_key(self) -> &'static str {
+        match self {
+            Self::RegularAr => "regular_ar",
+            Self::RegularEr => "regular_er",
+            Self::RegularIr => "regular_ir",
+            Self::RecurringIrregular => "recurring_irregular",
+            Self::NonRecurringIrregular => "non_recurring_irregular",
         }
     }
 }
@@ -994,5 +1028,18 @@ mod tests {
             TenseMood::PtPreteritoPerfeitoSimples,
             VerbCategory::RegularAr
         ));
+    }
+
+    #[test]
+    fn api_keys_match_serde_serialization() {
+        for &lang in &Language::ALL {
+            assert_eq!(serde_json::to_value(lang).unwrap(), lang.api_key());
+            for &tense in lang.tenses() {
+                assert_eq!(serde_json::to_value(tense).unwrap(), tense.api_key());
+            }
+        }
+        for &cat in &VerbCategory::ALL {
+            assert_eq!(serde_json::to_value(cat).unwrap(), cat.api_key());
+        }
     }
 }

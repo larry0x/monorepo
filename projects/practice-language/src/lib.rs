@@ -11,3 +11,4 @@ pub mod paths;
 pub mod prng;
 pub mod quiz;
 pub mod server;
+pub mod views;

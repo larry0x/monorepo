@@ -12,8 +12,10 @@ pub struct StaticAsset {
 }
 
 const STYLE_CSS_BYTES: &[u8] = include_bytes!("../assets/style.css");
+const APP_JS_BYTES: &[u8] = include_bytes!("../assets/app.js");
 
 static STYLE_CSS_ETAG: LazyLock<String> = LazyLock::new(|| compute_etag(STYLE_CSS_BYTES));
+static APP_JS_ETAG: LazyLock<String> = LazyLock::new(|| compute_etag(APP_JS_BYTES));
 
 /// Computes a strong quoted SHA-256 `ETag` value for `bytes`.
 pub fn compute_etag(bytes: &[u8]) -> String {
@@ -28,6 +30,11 @@ pub fn lookup_asset(path: &str) -> Option<StaticAsset> {
             content_type: "text/css; charset=utf-8",
             bytes: STYLE_CSS_BYTES,
             etag: STYLE_CSS_ETAG.as_str(),
+        }),
+        "app.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: APP_JS_BYTES,
+            etag: APP_JS_ETAG.as_str(),
         }),
         _ => None,
     }
@@ -61,6 +68,13 @@ mod tests {
         assert!(!asset.bytes.is_empty());
         assert!(asset.etag.starts_with('"') && asset.etag.ends_with('"'));
         assert_eq!(asset.etag.len(), 66);
+        let js_asset = lookup_asset("app.js").expect("app.js must be embedded");
+        assert_eq!(
+            js_asset.content_type,
+            "application/javascript; charset=utf-8"
+        );
+        assert!(!js_asset.bytes.is_empty());
+        assert_eq!(js_asset.etag.len(), 66);
         assert!(lookup_asset("../Cargo.toml").is_none());
         assert!(lookup_asset("missing.css").is_none());
     }

@@ -1,0 +1,824 @@
+(() => {
+  /**
+   * Enforces cumulative CEFR locking: checking A2 automatically checks and
+   * disables A1 so A1 cannot be unchecked until A2 is unchecked first.
+   * Returns "A2", "A1", or null if neither level is selected.
+   */
+  function syncCefrLocking(a1El, a2El) {
+    if (a2El.checked) {
+      a1El.checked = true;
+      a1El.disabled = true;
+      return "A2";
+    }
+    a1El.disabled = false;
+    return a1El.checked ? "A1" : null;
+  }
+
+  /**
+   * Inserts `ch` at the current cursor/selection range of `inputEl` and moves
+   * the caret immediately after the inserted character.
+   */
+  function insertTextAtCursor(inputEl, ch) {
+    const value = inputEl.value || "";
+    const start =
+      typeof inputEl.selectionStart === "number"
+        ? inputEl.selectionStart
+        : value.length;
+    const end =
+      typeof inputEl.selectionEnd === "number"
+        ? inputEl.selectionEnd
+        : value.length;
+    inputEl.value = value.slice(0, start) + ch + value.slice(end);
+    const nextPos = start + ch.length;
+    if (typeof inputEl.setSelectionRange === "function") {
+      inputEl.setSelectionRange(nextPos, nextPos);
+    } else {
+      inputEl.selectionStart = nextPos;
+      inputEl.selectionEnd = nextPos;
+    }
+    return inputEl.value;
+  }
+
+  /**
+   * Sums active question counts across all checked, enabled matrix checkboxes.
+   */
+  function computeTotalMatching(checkboxes) {
+    let total = 0;
+    for (const cb of checkboxes) {
+      if (cb.checked && !cb.disabled) {
+        const count = Number.parseInt(cb.dataset.count || "0", 10);
+        if (Number.isFinite(count) && count > 0) {
+          total += count;
+        }
+      }
+    }
+    return total;
+  }
+
+  /**
+   * Pure state machine tracking question index, submitted answers, and
+   * per-question feedback progression for a single quiz session.
+   */
+  function createQuizController(quizData) {
+    const questions = Array.isArray(quizData.questions)
+      ? quizData.questions
+      : [];
+    let index = 0;
+    let phase = questions.length > 0 ? "answering" : "done";
+    let correctCount = 0;
+    let incorrectCount = 0;
+    let lastFeedback = null;
+    const answers = [];
+
+    return {
+      get quiz() {
+        return quizData;
+      },
+      get index() {
+        return index;
+      },
+      get phase() {
+        return phase;
+      },
+      get correctCount() {
+        return correctCount;
+      },
+      get incorrectCount() {
+        return incorrectCount;
+      },
+      get lastFeedback() {
+        return lastFeedback;
+      },
+      get answers() {
+        return answers.slice();
+      },
+      currentQuestion() {
+        return index < questions.length ? questions[index] : null;
+      },
+      recordFeedback(submittedAnswer, checkResult) {
+        const q = this.currentQuestion();
+        if (!q || phase !== "answering") {
+          return false;
+        }
+        answers.push({
+          question_id: q.question_id,
+          answer: submittedAnswer,
+        });
+        if (checkResult.outcome === "correct") {
+          correctCount += 1;
+        } else {
+          incorrectCount += 1;
+        }
+        lastFeedback = checkResult;
+        phase = "feedback";
+        return true;
+      },
+      advance() {
+        if (phase !== "feedback") {
+          return phase;
+        }
+        index += 1;
+        lastFeedback = null;
+        phase = index >= questions.length ? "done" : "answering";
+        return phase;
+      },
+      isComplete() {
+        return phase === "done";
+      },
+      progressPercent() {
+        if (questions.length === 0) {
+          return 0;
+        }
+        const completed = phase === "answering" ? index : index + 1;
+        return Math.round(
+          (Math.min(completed, questions.length) / questions.length) * 100,
+        );
+      },
+    };
+  }
+
+  const api = {
+    syncCefrLocking,
+    insertTextAtCursor,
+    computeTotalMatching,
+    createQuizController,
+  };
+
+  if (typeof globalThis !== "undefined") {
+    globalThis.PracticeLanguage = api;
+  }
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  }
+
+  function setHidden(el, hidden) {
+    if (!el) {
+      return;
+    }
+    el.hidden = hidden;
+  }
+
+  function initBrowserApp() {
+    const configForm = document.getElementById("config-form");
+    if (!configForm) {
+      return;
+    }
+
+    const viewConfig = document.getElementById("view-config");
+    const viewQuiz = document.getElementById("view-quiz");
+    const viewSummary = document.getElementById("view-summary");
+
+    const a1Checkbox = document.getElementById("cefr-a1");
+    const a2Checkbox = document.getElementById("cefr-a2");
+    const a1Label = document.getElementById("cefr-a1-label");
+    const matrixBody = document.getElementById("matrix-body");
+    const matrixTotal = document.getElementById("matrix-total");
+    const configError = document.getElementById("config-error");
+    const startBtn = document.getElementById("start-quiz-btn");
+    const seedInput = document.getElementById("opt-seed");
+    const ignoreAccentsInput = document.getElementById("opt-ignore-accents");
+
+    const quizProgressText = document.getElementById("quiz-progress-text");
+    const quizScoreText = document.getElementById("quiz-score-text");
+    const quizSeedText = document.getElementById("quiz-seed-text");
+    const quizProgressTrack = document.getElementById("quiz-progress-track");
+    const quizProgressFill = document.getElementById("quiz-progress-fill");
+    const quizPromptContainer = document.getElementById("quiz-prompt");
+    const quizForm = document.getElementById("quiz-form");
+    const quizAnswerInput = document.getElementById("quiz-answer");
+    const quizActionBtn = document.getElementById("quiz-action-btn");
+    const quizAccentKeypad = document.getElementById("accent-keypad");
+    const quizFeedbackBox = document.getElementById("quiz-feedback");
+    const quizFeedbackStatus = document.getElementById("quiz-feedback-status");
+    const quizFeedbackDetail = document.getElementById("quiz-feedback-detail");
+    const quizErrorBox = document.getElementById("quiz-error");
+    const quizQuitBtn = document.getElementById("quiz-quit-btn");
+
+    const summaryScore = document.getElementById("summary-score");
+    const summaryMeta = document.getElementById("summary-meta");
+    const summaryBody = document.getElementById("summary-body");
+    const summaryReplayBtn = document.getElementById("summary-replay-btn");
+    const summaryNewBtn = document.getElementById("summary-new-btn");
+
+    let activeController = null;
+    let activeRequestOptions = null;
+    let matrixRequestId = 0;
+    let busy = false;
+
+    function getSelectedLanguage() {
+      const checked = configForm.querySelector(
+        'input[name="language"]:checked',
+      );
+      return checked ? checked.value : "portuguese-pt";
+    }
+
+    function languageToSlug(lang) {
+      return lang === "spanish-es" ? "es-es" : "pt-pt";
+    }
+
+    function languageToBcp47(lang) {
+      return lang === "spanish-es" ? "es-ES" : "pt-PT";
+    }
+
+    function getSelectedMode() {
+      const checked = configForm.querySelector('input[name="mode"]:checked');
+      return checked ? checked.value : "without_context";
+    }
+
+    function getSelectedLength() {
+      const checked = configForm.querySelector('input[name="length"]:checked');
+      return checked ? Number.parseInt(checked.value, 10) : 20;
+    }
+
+    function getMatrixCheckboxes() {
+      return Array.from(
+        matrixBody.querySelectorAll('input[type="checkbox"][data-tense]'),
+      );
+    }
+
+    function getSelectedCategories() {
+      const selected = [];
+      for (const cb of getMatrixCheckboxes()) {
+        if (cb.checked && !cb.disabled) {
+          selected.push({
+            tense: cb.dataset.tense,
+            category: cb.dataset.category,
+          });
+        }
+      }
+      return selected;
+    }
+
+    function updateMatchingSummary() {
+      const total = computeTotalMatching(getMatrixCheckboxes());
+      matrixTotal.textContent = `Matching questions: ${total}`;
+    }
+
+    function showConfigError(msg) {
+      if (!msg) {
+        configError.textContent = "";
+        setHidden(configError, true);
+        return;
+      }
+      configError.textContent = msg;
+      setHidden(configError, false);
+    }
+
+    function showQuizError(msg) {
+      if (!msg) {
+        quizErrorBox.textContent = "";
+        setHidden(quizErrorBox, true);
+        return;
+      }
+      quizErrorBox.textContent = msg;
+      setHidden(quizErrorBox, false);
+    }
+
+    function showView(name) {
+      setHidden(viewConfig, name !== "config");
+      setHidden(viewQuiz, name !== "quiz");
+      setHidden(viewSummary, name !== "summary");
+    }
+
+    function updateCefrUi() {
+      const max = syncCefrLocking(a1Checkbox, a2Checkbox);
+      if (a1Label) {
+        a1Label.classList.toggle("is-locked", a1Checkbox.disabled);
+      }
+      return max;
+    }
+
+    function buildMatrixRows(metadata, previousSelection) {
+      matrixBody.textContent = "";
+      const bcp47 = metadata.bcp47;
+
+      for (const row of metadata.tenses) {
+        const tr = document.createElement("tr");
+
+        const th = document.createElement("th");
+        th.scope = "row";
+        const rowBtn = document.createElement("button");
+        rowBtn.type = "button";
+        rowBtn.className = "link";
+        rowBtn.lang = bcp47;
+        rowBtn.dataset.toggleRow = row.tense;
+        rowBtn.textContent = row.native_name;
+        th.appendChild(rowBtn);
+        tr.appendChild(th);
+
+        for (const cell of row.counts) {
+          const td = document.createElement("td");
+          const label = document.createElement("label");
+          label.className = "matrix-cell";
+
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.dataset.tense = row.tense;
+          cb.dataset.category = cell.category;
+          cb.dataset.count = String(cell.available);
+
+          const key = `${row.tense}:${cell.category}`;
+          if (cell.available === 0) {
+            cb.disabled = true;
+            cb.checked = false;
+            label.classList.add("is-empty");
+          } else if (previousSelection === null) {
+            cb.checked = true;
+          } else {
+            cb.checked = previousSelection.has(key);
+          }
+
+          const countSpan = document.createElement("span");
+          countSpan.className = "cell-count";
+          countSpan.textContent =
+            cell.available === 0 ? "—" : `(${cell.available})`;
+
+          label.appendChild(cb);
+          label.appendChild(countSpan);
+          td.appendChild(label);
+          tr.appendChild(td);
+        }
+
+        matrixBody.appendChild(tr);
+      }
+      updateMatchingSummary();
+    }
+
+    function updateLanguageNavHighlight(slug) {
+      const links = document.querySelectorAll("nav.lang-nav a[data-lang-slug]");
+      for (const link of links) {
+        link.classList.toggle("is-current", link.dataset.langSlug === slug);
+      }
+    }
+
+    async function refreshMatrix(preserveSelection) {
+      const reqId = ++matrixRequestId;
+      const cefrMax = updateCefrUi();
+      if (!cefrMax) {
+        for (const cb of getMatrixCheckboxes()) {
+          cb.dataset.count = "0";
+          cb.checked = false;
+          cb.disabled = true;
+        }
+        updateMatchingSummary();
+        return;
+      }
+
+      const slug = languageToSlug(getSelectedLanguage());
+      const mode = getSelectedMode();
+      const hadEnabledCheckboxes = getMatrixCheckboxes().some(
+        (cb) => !cb.disabled,
+      );
+      const prevSet =
+        preserveSelection && hadEnabledCheckboxes
+          ? new Set(
+              getSelectedCategories().map((c) => `${c.tense}:${c.category}`),
+            )
+          : null;
+
+      try {
+        const resp = await fetch(
+          `/api/languages/${slug}?mode=${encodeURIComponent(mode)}&cefr_max=${encodeURIComponent(cefrMax)}`,
+        );
+        if (reqId !== matrixRequestId) {
+          return;
+        }
+        if (!resp.ok) {
+          showConfigError("Unable to load available categories from server.");
+          return;
+        }
+        const metadata = await resp.json();
+        if (reqId !== matrixRequestId) {
+          return;
+        }
+        showConfigError("");
+        buildMatrixRows(metadata, prevSet);
+        updateLanguageNavHighlight(slug);
+      } catch (_err) {
+        if (reqId === matrixRequestId) {
+          showConfigError("Network error while loading language options.");
+        }
+      }
+    }
+
+    function toggleGroup(checkboxes) {
+      const enabled = checkboxes.filter((cb) => !cb.disabled);
+      if (enabled.length === 0) {
+        return;
+      }
+      const allChecked = enabled.every((cb) => cb.checked);
+      for (const cb of enabled) {
+        cb.checked = !allChecked;
+      }
+      updateMatchingSummary();
+    }
+
+    function renderAccentKeypad(chars) {
+      quizAccentKeypad.textContent = "";
+      for (const ch of chars) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "accent-key";
+        btn.textContent = ch;
+        btn.setAttribute("aria-label", `Insert ${ch}`);
+
+        const handleInsert = (event) => {
+          event.preventDefault();
+          if (quizAnswerInput.disabled) {
+            return;
+          }
+          insertTextAtCursor(quizAnswerInput, ch);
+          quizAnswerInput.focus();
+        };
+
+        btn.addEventListener("pointerdown", handleInsert);
+        btn.addEventListener("click", (event) => {
+          // Keyboard activation (Enter/Space on focused button) does not fire pointerdown.
+          if (event.detail === 0) {
+            handleInsert(event);
+          }
+        });
+
+        quizAccentKeypad.appendChild(btn);
+      }
+    }
+
+    function renderCurrentQuestion() {
+      const q = activeController.currentQuestion();
+      if (!q) {
+        return;
+      }
+      const quiz = activeController.quiz;
+      const total = quiz.questions.length;
+      const currentNum = activeController.index + 1;
+      const bcp47 = languageToBcp47(quiz.language);
+
+      quizProgressText.textContent = `Question ${currentNum} / ${total}`;
+      quizScoreText.textContent = `${activeController.correctCount} ✓ · ${activeController.incorrectCount} ✗`;
+      quizSeedText.textContent = `Seed: ${quiz.seed}`;
+      const pct = activeController.progressPercent();
+      quizProgressFill.style.width = `${pct}%`;
+      quizProgressTrack.setAttribute("aria-valuenow", String(pct));
+
+      quizPromptContainer.textContent = "";
+      const infP = document.createElement("p");
+      infP.className = "prompt-infinitive";
+      infP.lang = bcp47;
+      infP.textContent = q.infinitive;
+      quizPromptContainer.appendChild(infP);
+
+      if (quiz.mode === "with_context") {
+        const sentenceP = document.createElement("p");
+        sentenceP.className = "prompt-sentence";
+        sentenceP.lang = bcp47;
+        sentenceP.appendChild(document.createTextNode(q.sentence_before || ""));
+        const blank = document.createElement("span");
+        blank.className = "blank-slot";
+        blank.textContent = "_______";
+        sentenceP.appendChild(blank);
+        sentenceP.appendChild(document.createTextNode(q.sentence_after || ""));
+        quizPromptContainer.appendChild(sentenceP);
+      } else {
+        const tenseP = document.createElement("p");
+        tenseP.className = "prompt-tense";
+        tenseP.lang = bcp47;
+        tenseP.textContent = q.tense_label;
+        quizPromptContainer.appendChild(tenseP);
+
+        if (q.person_pronoun && q.person_label) {
+          const personP = document.createElement("p");
+          personP.className = "prompt-person";
+          personP.lang = bcp47;
+          personP.textContent = `${q.person_pronoun} (${q.person_label})`;
+          quizPromptContainer.appendChild(personP);
+        }
+      }
+
+      quizAnswerInput.value = "";
+      quizAnswerInput.disabled = false;
+      quizActionBtn.textContent = "Check →";
+      setHidden(quizFeedbackBox, true);
+      showQuizError("");
+      quizAnswerInput.focus();
+    }
+
+    function renderSummary(summary) {
+      const pct =
+        summary.total > 0
+          ? Math.round((summary.correct / summary.total) * 100)
+          : 0;
+      summaryScore.textContent = `Score: ${summary.correct} / ${summary.total} (${pct}%) — ${summary.correct} ✓ · ${summary.incorrect} ✗`;
+
+      const modeLabel =
+        summary.mode === "with_context" ? "With context" : "Without context";
+      const accentLabel = summary.ignore_accents ? "Ignored" : "Strict";
+      summaryMeta.textContent = `Mode: ${modeLabel} · CEFR: ${summary.cefr_max} · Accents: ${accentLabel} · Seed: ${summary.seed}`;
+
+      summaryBody.textContent = "";
+      const bcp47 = languageToBcp47(summary.language);
+      summary.results.forEach((row, idx) => {
+        const tr = document.createElement("tr");
+
+        const tdNum = document.createElement("td");
+        tdNum.textContent = String(idx + 1);
+        tr.appendChild(tdNum);
+
+        const tdPrompt = document.createElement("td");
+        tdPrompt.lang = bcp47;
+        if (summary.mode === "with_context") {
+          tdPrompt.textContent = `${row.infinitive}: ${row.sentence_before || ""}___${row.sentence_after || ""}`;
+        } else {
+          const personPart =
+            row.person_pronoun && row.person_label
+              ? `, ${row.person_pronoun} (${row.person_label})`
+              : "";
+          tdPrompt.textContent = `${row.infinitive} — ${row.tense_label}${personPart}`;
+        }
+        tr.appendChild(tdPrompt);
+
+        const tdSubmitted = document.createElement("td");
+        tdSubmitted.lang = bcp47;
+        tdSubmitted.textContent = row.submitted_answer || "—";
+        tr.appendChild(tdSubmitted);
+
+        const tdExpected = document.createElement("td");
+        tdExpected.lang = bcp47;
+        tdExpected.textContent = row.expected_answer;
+        tr.appendChild(tdExpected);
+
+        const tdResult = document.createElement("td");
+        tdResult.className = "result-cell";
+        tdResult.textContent = row.outcome === "correct" ? "✓" : "✗";
+        tr.appendChild(tdResult);
+
+        summaryBody.appendChild(tr);
+      });
+
+      showView("summary");
+    }
+
+    async function startQuizWithOptions(requestPayload) {
+      if (busy) {
+        return;
+      }
+      busy = true;
+      startBtn.disabled = true;
+      showConfigError("");
+
+      try {
+        const resp = await fetch("/api/quizzes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(requestPayload),
+        });
+        const payload = await resp.json();
+        if (!resp.ok) {
+          showConfigError(payload.error || "Unable to start quiz.");
+          return;
+        }
+        activeRequestOptions = {
+          language: payload.language,
+          mode: payload.mode,
+          selected_categories: requestPayload.selected_categories,
+          cefr_max: payload.cefr_max,
+          length: payload.length,
+          ignore_accents: payload.ignore_accents,
+          seed: payload.seed,
+        };
+        activeController = createQuizController(payload);
+        renderAccentKeypad(payload.accent_characters || []);
+        showView("quiz");
+        renderCurrentQuestion();
+      } catch (_err) {
+        showConfigError("Network error while starting quiz.");
+      } finally {
+        busy = false;
+        startBtn.disabled = false;
+      }
+    }
+
+    async function finishAndGradeQuiz() {
+      if (busy || !activeController || !activeRequestOptions) {
+        return;
+      }
+      busy = true;
+      quizActionBtn.disabled = true;
+      showQuizError("");
+
+      try {
+        const gradePayload = {
+          ...activeRequestOptions,
+          answers: activeController.answers,
+        };
+        const resp = await fetch("/api/quizzes/grade", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(gradePayload),
+        });
+        const summary = await resp.json();
+        if (!resp.ok) {
+          showQuizError(summary.error || "Unable to grade completed quiz.");
+          return;
+        }
+        renderSummary(summary);
+      } catch (_err) {
+        showQuizError("Network error while grading quiz.");
+      } finally {
+        busy = false;
+        quizActionBtn.disabled = false;
+      }
+    }
+
+    async function handleQuizSubmit(event) {
+      event.preventDefault();
+      if (busy || !activeController) {
+        return;
+      }
+
+      if (activeController.phase === "feedback") {
+        const nextPhase = activeController.advance();
+        if (nextPhase === "done") {
+          await finishAndGradeQuiz();
+        } else {
+          renderCurrentQuestion();
+        }
+        return;
+      }
+
+      const q = activeController.currentQuestion();
+      if (!q) {
+        return;
+      }
+      const submitted = quizAnswerInput.value;
+      busy = true;
+      quizActionBtn.disabled = true;
+      showQuizError("");
+
+      try {
+        const resp = await fetch("/api/quizzes/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            question_id: q.question_id,
+            answer: submitted,
+            ignore_accents: activeController.quiz.ignore_accents,
+          }),
+        });
+        const result = await resp.json();
+        if (!resp.ok) {
+          showQuizError(result.error || "Unable to check answer.");
+          return;
+        }
+
+        activeController.recordFeedback(submitted, result);
+        quizScoreText.textContent = `${activeController.correctCount} ✓ · ${activeController.incorrectCount} ✗`;
+        const pct = activeController.progressPercent();
+        quizProgressFill.style.width = `${pct}%`;
+        quizProgressTrack.setAttribute("aria-valuenow", String(pct));
+
+        const isCorrect = result.outcome === "correct";
+        quizFeedbackStatus.textContent = isCorrect
+          ? `✓ Correct: ${result.expected_answer}`
+          : `✗ Incorrect — expected: ${result.expected_answer}`;
+        quizFeedbackDetail.textContent = isCorrect
+          ? ""
+          : `Your answer: ${submitted.trim() || "(empty)"}`;
+        setHidden(quizFeedbackBox, false);
+
+        quizAnswerInput.disabled = true;
+        const isLast =
+          activeController.index + 1 >= activeController.quiz.questions.length;
+        quizActionBtn.textContent = isLast ? "Finish & see grades →" : "Next →";
+        quizActionBtn.focus();
+      } catch (_err) {
+        showQuizError("Network error while checking answer.");
+      } finally {
+        busy = false;
+        quizActionBtn.disabled = false;
+      }
+    }
+
+    // Wire configurator events.
+    a1Checkbox.addEventListener("change", () => {
+      refreshMatrix(true);
+    });
+    a2Checkbox.addEventListener("change", () => {
+      refreshMatrix(true);
+    });
+
+    for (const langRadio of configForm.querySelectorAll(
+      'input[name="language"]',
+    )) {
+      langRadio.addEventListener("change", () => {
+        const slug = languageToSlug(getSelectedLanguage());
+        if (
+          window.history &&
+          typeof window.history.replaceState === "function"
+        ) {
+          window.history.replaceState(null, "", `/${slug}`);
+        }
+        refreshMatrix(false);
+      });
+    }
+
+    for (const modeRadio of configForm.querySelectorAll('input[name="mode"]')) {
+      modeRadio.addEventListener("change", () => {
+        refreshMatrix(true);
+      });
+    }
+
+    matrixBody.addEventListener("change", (event) => {
+      if (event.target?.matches('input[type="checkbox"]')) {
+        updateMatchingSummary();
+      }
+    });
+
+    configForm.addEventListener("click", (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) {
+        return;
+      }
+      if (target.id === "matrix-select-all") {
+        for (const cb of getMatrixCheckboxes()) {
+          if (!cb.disabled) {
+            cb.checked = true;
+          }
+        }
+        updateMatchingSummary();
+      } else if (target.id === "matrix-select-none") {
+        for (const cb of getMatrixCheckboxes()) {
+          cb.checked = false;
+        }
+        updateMatchingSummary();
+      } else if (target.dataset.toggleRow) {
+        const rowBoxes = getMatrixCheckboxes().filter(
+          (cb) => cb.dataset.tense === target.dataset.toggleRow,
+        );
+        toggleGroup(rowBoxes);
+      } else if (target.dataset.toggleCol) {
+        const colBoxes = getMatrixCheckboxes().filter(
+          (cb) => cb.dataset.category === target.dataset.toggleCol,
+        );
+        toggleGroup(colBoxes);
+      }
+    });
+
+    configForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const cefrMax = updateCefrUi();
+      if (!cefrMax) {
+        showConfigError("Select at least one CEFR vocabulary level.");
+        return;
+      }
+      const selectedCategories = getSelectedCategories();
+      if (selectedCategories.length === 0) {
+        showConfigError(
+          "Select at least one tense and verb category entry in the conjugation table.",
+        );
+        return;
+      }
+      await startQuizWithOptions({
+        language: getSelectedLanguage(),
+        mode: getSelectedMode(),
+        selected_categories: selectedCategories,
+        cefr_max: cefrMax,
+        length: getSelectedLength(),
+        ignore_accents: ignoreAccentsInput.checked,
+        seed: seedInput.value.trim() || null,
+      });
+    });
+
+    quizForm.addEventListener("submit", handleQuizSubmit);
+
+    quizQuitBtn.addEventListener("click", () => {
+      activeController = null;
+      showView("config");
+    });
+
+    summaryReplayBtn.addEventListener("click", () => {
+      if (activeRequestOptions) {
+        startQuizWithOptions({
+          ...activeRequestOptions,
+          seed: String(activeRequestOptions.seed),
+        });
+      }
+    });
+
+    summaryNewBtn.addEventListener("click", () => {
+      activeController = null;
+      showView("config");
+    });
+
+    // Initialize cumulative CEFR locking and matching count from SSR HTML.
+    updateCefrUi();
+    updateMatchingSummary();
+  }
+
+  if (typeof document !== "undefined") {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", initBrowserApp);
+    } else {
+      initBrowserApp();
+    }
+  }
+})();
