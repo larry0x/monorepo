@@ -605,6 +605,7 @@
       quizActionBtn.disabled = true;
       showQuizError("");
 
+      let shouldFocusRetry = false;
       try {
         const gradePayload = {
           ...activeRequestOptions,
@@ -619,15 +620,20 @@
         if (!resp.ok) {
           showQuizError(summary.error || "Unable to grade completed quiz.");
           quizActionBtn.textContent = "Retry grading →";
+          shouldFocusRetry = true;
           return;
         }
         renderSummary(summary);
       } catch (_err) {
         showQuizError("Network error while grading quiz.");
         quizActionBtn.textContent = "Retry grading →";
+        shouldFocusRetry = true;
       } finally {
         busy = false;
         quizActionBtn.disabled = false;
+        if (shouldFocusRetry) {
+          quizActionBtn.focus();
+        }
       }
     }
 
@@ -661,6 +667,7 @@
       quizActionBtn.disabled = true;
       showQuizError("");
 
+      let shouldFocusAction = false;
       try {
         const resp = await fetch("/api/quizzes/check", {
           method: "POST",
@@ -696,12 +703,15 @@
         const isLast =
           activeController.index + 1 >= activeController.quiz.questions.length;
         quizActionBtn.textContent = isLast ? "Finish & see grades →" : "Next →";
-        quizActionBtn.focus();
+        shouldFocusAction = true;
       } catch (_err) {
         showQuizError("Network error while checking answer.");
       } finally {
         busy = false;
         quizActionBtn.disabled = false;
+        if (shouldFocusAction) {
+          quizActionBtn.focus();
+        }
       }
     }
 
