@@ -20,7 +20,7 @@ pub enum MigrationError {
     ForeignKeyViolation { version: u32, violations: usize },
 }
 
-pub const LATEST_VERSION: u32 = 1;
+pub const LATEST_VERSION: u32 = 2;
 
 /// Applies every migration whose number exceeds `PRAGMA user_version`.
 pub fn migrate(conn: &mut Connection) -> Result<(), MigrationError> {
@@ -35,7 +35,8 @@ pub fn migrate(conn: &mut Connection) -> Result<(), MigrationError> {
         });
     }
 
-    let migrations: &[(u32, fn() -> Vec<String>)] = &[(1, migration_0001_sql)];
+    let migrations: &[(u32, fn() -> Vec<String>)] =
+        &[(1, migration_0001_sql), (2, migration_0002_sql)];
 
     for &(version, build_sql) in migrations {
         if version <= current {
@@ -291,6 +292,22 @@ fn migration_0001_sql() -> Vec<String> {
         idx_questions_lookup,
         idx_questions_without_context_unique,
     ]
+}
+
+/// Migration 0002: adds a partial unique index for idempotent seeding of
+/// with-context questions (`mode = 1`).
+fn migration_0002_sql() -> Vec<String> {
+    let idx_questions_with_context_unique = Index::create()
+        .name("idx_questions_with_context_unique")
+        .table(Alias::new("questions"))
+        .unique()
+        .col(Alias::new("conjugation_id"))
+        .col(Alias::new("sentence_before"))
+        .col(Alias::new("sentence_after"))
+        .and_where(Expr::col(Alias::new("mode")).eq(1))
+        .to_string(SqliteQueryBuilder);
+
+    vec![idx_questions_with_context_unique]
 }
 
 #[cfg(test)]

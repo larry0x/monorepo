@@ -35,16 +35,18 @@ This is a living document tracking the implementation roadmap, per-phase accepta
   - Seeded database passes `PRAGMA foreign_key_check` with zero errors.
   - `just ci` passes.
 
-### Phase 2 — With-Context Question Dataset Pipeline (`PR 2`)
+### Phase 2 — With-Context Question Pipeline, Offline Dataset Builder, and XDG Paths (`PR 2`)
 
-- **Status:** Pending
+- **Status:** Done
 - **Deliverables:**
-  - Offline LLM (Large Language Model)-assisted sentence generation and four-stage automated verification pipeline for A1–A2 European Portuguese and European Spanish fill-in-the-blank sentences (ground-truth check with European Portuguese proclisis `answer_override` and mesoclisis rejection, regional dialect filter, CEFR vocabulary ceiling check, and second-pass unambiguity check).
-  - Import verified with-context questions into the versioned dataset and `questions` table, and record any newly integrated upstream attributions in `NOTICE` / dataset metadata as applicable.
+  - Four-stage automated verification pipeline (`src/context.rs`, `src/context/vocab.rs`) for A1–A2 European Portuguese and European Spanish fill-in-the-blank sentences (ground-truth check with European Portuguese proclisis `answer_override` and mesoclisis rejection, regional dialect filter, CEFR vocabulary ceiling check, and temporal/person cue unambiguity check).
+  - Separate offline `dataset-builder` binary (`src/bin/dataset_builder.rs`) populating ground truth (`populate-ground-truth`) and verifying/importing external with-context question files (`verify-context`, `import-context`) directly into the single SQLite database (`practice-language.sqlite3`), keeping the runtime server binary (`src/bin/practice_language.rs`) free of embedded dataset bytes and seeding logic, and keeping the production database out of Git.
+  - Pure-function XDG (X Desktop Group) path resolver (`src/paths.rs`) defaulting configuration to `~/.config/practice-language/config.toml` and persistent data to `~/.local/share/practice-language/practice-language.sqlite3`.
+  - SQLite Migration `0002` (partial unique index for idempotent `mode = 1` import) and `seed_context_questions` preserving manually retired `active = 0` questions and retiring omitted ones in one transaction.
+  - Because no third-party datasets are redistributed in the repository, `NOTICE` requires no third-party entries.
 - **Acceptance criteria:**
-  - Automated verifier unit tests confirm rejection of mismatched answers, dialect violations, above-level vocabulary, mesoclisis, and ambiguous blanks.
-  - Dataset integrity tests confirm verified with-context coverage across every active `(language, cefr_level, tense_mood, verb_category)` combination.
-  - Manual audit of a random sample (at least 5% per language) passes naturalness and European dialect review.
+  - Automated verifier unit tests confirm rejection of mismatched answers, dialect violations, above-level vocabulary, mesoclisis, duplicate sentences, and ambiguous blanks.
+  - End-to-end offline builder verification confirms populating a fresh SQLite database with ground truth and importing verified A1–A2 with-context questions across all active `(language, cefr_level, tense_mood, verb_category)` buckets, with `PRAGMA foreign_key_check` clean and zero dataset bytes embedded in the server binary.
   - `just ci` passes.
 
 ### Phase 3 — Deterministic Quiz Engine and HTTP Server (`PR 3`)

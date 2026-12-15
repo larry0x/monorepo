@@ -3,6 +3,7 @@ use std::path::Path;
 use rusqlite::{Connection, params};
 use thiserror::Error;
 
+use crate::context::VerifiedContextQuestion;
 use crate::domain::{
     CefrLevel, ConjugatedForm, ConjugationId, DomainError, Infinitive, Language, PersonNumber,
     QuestionId, QuestionMode, StemGroup, TenseMood, VerbCategory, VerbId,
@@ -19,6 +20,13 @@ pub enum DbError {
     Migration(#[from] MigrationError),
     #[error("domain error: {0}")]
     Domain(#[from] DomainError),
+    #[error("conjugation not found in database for {language:?} {infinitive} {tense:?} {person:?}")]
+    MissingConjugation {
+        language: Language,
+        infinitive: String,
+        tense: TenseMood,
+        person: PersonNumber,
+    },
 }
 
 /// Row counts of the reference tables.
@@ -27,6 +35,7 @@ pub struct ReferenceCounts {
     pub verbs: usize,
     pub conjugations: usize,
     pub without_context_questions: usize,
+    pub with_context_questions: usize,
 }
 
 /// Embedded SQLite database wrapper.
@@ -155,6 +164,99 @@ impl Database {
         self.reference_counts()
     }
 
+    /// Idempotently seeds verified with-context questions (`mode = 1`) inside a
+    /// single transaction.
+    ///
+    /// Existing questions preserve their `active` status when still present in
+    /// `questions`; previously seeded with-context questions omitted from
+    /// `questions` are marked `active = 0` rather than deleted so historical
+    /// references remain intact.
+    pub fn seed_context_questions(
+        &mut self,
+        questions: &[VerifiedContextQuestion],
+    ) -> Result<ReferenceCounts, DbError> {
+        use rusqlite::OptionalExtension;
+
+        let tx = self.conn.transaction()?;
+        tx.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS _seeded_context_questions (id INTEGER PRIMARY KEY);
+             DELETE FROM temp._seeded_context_questions;",
+        )?;
+
+        {
+            let mut lookup_conj = tx.prepare(
+                "SELECT c.id
+                 FROM conjugations c
+                 JOIN verbs v ON v.id = c.verb_id
+                 WHERE v.language_id = ?1
+                   AND v.infinitive = ?2
+                   AND c.tense_mood_id = ?3
+                   AND c.person_number_id = ?4",
+            )?;
+
+            let mut upsert_question = tx.prepare(
+                "INSERT INTO questions (
+                     conjugation_id, mode, cefr_level,
+                     sentence_before, sentence_after, answer_override, active
+                 )
+                 VALUES (?1, 1, ?2, ?3, ?4, ?5, 1)
+                 ON CONFLICT(conjugation_id, sentence_before, sentence_after) WHERE mode = 1
+                 DO UPDATE SET
+                     cefr_level      = excluded.cefr_level,
+                     answer_override = excluded.answer_override
+                 RETURNING id",
+            )?;
+
+            let mut record_seen = tx
+                .prepare("INSERT OR IGNORE INTO temp._seeded_context_questions (id) VALUES (?1)")?;
+
+            for q in questions {
+                let conj_id: i64 = lookup_conj
+                    .query_row(
+                        params![
+                            q.language.id(),
+                            q.infinitive.as_str(),
+                            q.tense.id(),
+                            q.person.id(),
+                        ],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .ok_or_else(|| DbError::MissingConjugation {
+                        language: q.language,
+                        infinitive: q.infinitive.as_str().to_owned(),
+                        tense: q.tense,
+                        person: q.person,
+                    })?;
+
+                let q_id: i64 = upsert_question.query_row(
+                    params![
+                        conj_id,
+                        q.cefr_level.id(),
+                        q.sentence_before.as_str(),
+                        q.sentence_after.as_str(),
+                        q.answer_override.as_ref().map(ConjugatedForm::as_str),
+                    ],
+                    |r| r.get(0),
+                )?;
+                record_seen.execute(params![q_id])?;
+            }
+        }
+
+        tx.execute(
+            "UPDATE questions
+             SET active = 0
+             WHERE mode = 1
+               AND active = 1
+               AND id NOT IN (SELECT id FROM temp._seeded_context_questions)",
+            [],
+        )?;
+        tx.execute_batch("DROP TABLE temp._seeded_context_questions;")?;
+
+        tx.commit()?;
+        self.reference_counts()
+    }
+
     /// Returns total row counts for the reference tables.
     pub fn reference_counts(&self) -> Result<ReferenceCounts, DbError> {
         let count = |sql: &str| -> Result<usize, DbError> {
@@ -166,6 +268,9 @@ impl Database {
             conjugations: count("SELECT COUNT(*) FROM conjugations")?,
             without_context_questions: count(
                 "SELECT COUNT(*) FROM questions WHERE mode = 0 AND active = 1",
+            )?,
+            with_context_questions: count(
+                "SELECT COUNT(*) FROM questions WHERE mode = 1 AND active = 1",
             )?,
         })
     }
@@ -354,5 +459,76 @@ mod tests {
         );
         assert!(db.foreign_key_check_ok().unwrap());
         db.verify_domain_integrity().unwrap();
+    }
+
+    #[test]
+    fn reseeding_context_questions_preserves_retired_and_retires_omitted() {
+        use crate::context::{ContextQuestionSpec, ContextVerifier};
+
+        let verbs = vec![sample_pt_verb("falar"), sample_pt_verb("pagar")];
+        let verifier = ContextVerifier::new(&verbs);
+        let q1 = verifier
+            .verify_one(&ContextQuestionSpec {
+                language: Language::PortuguesePt,
+                infinitive: Infinitive::new("falar").unwrap(),
+                tense: TenseMood::PtPresenteIndicativo,
+                person: PersonNumber::FirstSingular,
+                cefr_level: CefrLevel::A1,
+                sentence_before: "Todos os dias eu ".into(),
+                sentence_after: " português.".into(),
+                answer_override: None,
+            })
+            .unwrap();
+        let q2 = verifier
+            .verify_one(&ContextQuestionSpec {
+                language: Language::PortuguesePt,
+                infinitive: Infinitive::new("pagar").unwrap(),
+                tense: TenseMood::PtPreteritoPerfeitoSimples,
+                person: PersonNumber::FirstSingular,
+                cefr_level: CefrLevel::A1,
+                sentence_before: "Ontem eu ".into(),
+                sentence_after: " a conta.".into(),
+                answer_override: None,
+            })
+            .unwrap();
+
+        let mut db = Database::open_in_memory().unwrap();
+        db.seed_ground_truth(&verbs).unwrap();
+        let initial = db
+            .seed_context_questions(&[q1.clone(), q2.clone()])
+            .unwrap();
+        assert_eq!(initial.with_context_questions, 2);
+
+        // Manually retire q1; re-seeding [q1, q2] must preserve active = 0 on q1.
+        let q1_id: i64 = db
+            .conn
+            .query_row(
+                "SELECT id FROM questions WHERE mode = 1 AND sentence_before = ?1",
+                params![q1.sentence_before.as_str()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        db.conn
+            .execute(
+                "UPDATE questions SET active = 0 WHERE id = ?1",
+                params![q1_id],
+            )
+            .unwrap();
+
+        let after_reseed = db.seed_context_questions(&[q1.clone(), q2]).unwrap();
+        assert_eq!(after_reseed.with_context_questions, 1);
+
+        // Omit q2; re-seeding [q1] retires q2 while retaining both historical rows.
+        let after_omit = db.seed_context_questions(&[q1]).unwrap();
+        assert_eq!(after_omit.with_context_questions, 0);
+
+        let total_mode1: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM questions WHERE mode = 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(total_mode1, 2);
+        assert!(db.foreign_key_check_ok().unwrap());
     }
 }
