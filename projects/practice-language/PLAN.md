@@ -12,7 +12,7 @@ This is a living document tracking the implementation roadmap, per-phase accepta
 
 ### Phase 0 — Toolchain, Workspace Wiring, Specification, and Plan (`PR 0`)
 
-- **Status:** In progress
+- **Status:** Done (merged into `epic/practice-language` via PR #21)
 - **Deliverables:**
   - Add `projects/practice-language` as a binary crate member of the root Cargo workspace (`edition = "2024"`, `license = "Apache-2.0"`, minimal `src/main.rs` stub).
   - Author `projects/practice-language/README.md`, `projects/practice-language/PLAN.md`, and `projects/practice-language/NOTICE`.
@@ -24,10 +24,10 @@ This is a living document tracking the implementation roadmap, per-phase accepta
 
 ### Phase 1 — Ground-Truth Dataset Pipeline and Database Core (`PR 1`)
 
-- **Status:** Pending
+- **Status:** In progress
 - **Deliverables:**
-  - Offline dataset-build tool ingesting Paralex (_VeLePor_, _VeLeSpa_) and official CEFR (Common European Framework of Reference for Languages) inventories (_Referencial Camões PLE (Português Língua Estrangeira)_, _PCIC (Plan Curricular del Instituto Cervantes)_), composing Spanish multi-word tenses (_estar + gerundio_, _pretérito perfecto compuesto_), including reflexive verbs, excluding _vós_, _vosotros_ / _vosotras_, 1st-person plural imperative, and Portuguese mesoclisis, running the deterministic slot-level regularity classifier, and building the seed dataset.
-  - Record exact upstream dataset versions, Digital Object Identifiers, and licenses in `NOTICE` (if derived dataset files are committed in the repository) and in metadata exposed later on `/credits`.
+  - Clean-room Apache-2.0 morphological conjugator and curated CEFR (Common European Framework of Reference for Languages) A1–A2 verb inventories anchored on _Referencial Camões PLE (Português Língua Estrangeira)_ and _PCIC (Plan Curricular del Instituto Cervantes)_ (verified offline against Paralex _VeLePor_ 2.0.2 / _VeLeSpa_, which are phonemic-only without `orth_form`, and against UniMorph `por` / `spa`), composing Spanish multi-word tenses (_estar + gerundio_, _pretérito perfecto compuesto_), including reflexive verbs, excluding _vós_, _vosotros_ / _vosotras_, 1st-person plural imperative, and Portuguese mesoclisis, running the deterministic slot-level regularity classifier, and supporting JSON export (`export-dataset`) and SQLite seeding (`seed-db`).
+  - No upstream dataset files are redistributed in the repository in Phase 1, so `NOTICE` requires no third-party entries yet.
   - SQLite database module (`rusqlite` with `bundled`, WAL (Write-Ahead Logging) mode, `STRICT` tables, `PRAGMA foreign_keys = ON`, `sea-query` numbered migrations): `verbs`, `conjugations`, and `questions` (deterministic without-context questions), plus idempotent startup seeding.
   - Pure-function domain types (validating newtypes) and answer grader (whitespace trimming, whitespace normalization, case folding, strict versus accent-ignored comparison).
 - **Acceptance criteria:**

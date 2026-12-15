@@ -3,13 +3,15 @@ resolver = "3"
 members  = ["projects/blobz", "projects/practice-language"]
 
 [workspace.dependencies]
-blake3     = { version = "1", default-features = false }
-hex        = { version = "0.4", default-features = false }
-infer      = { version = "0.22", default-features = false }
-redb       = { version = "5", default-features = false }
-rusqlite   = { version = "0.44", default-features = false }
-serde      = { version = "1", default-features = false }
-serde_json = { version = "1", default-features = false }
-sha2       = { version = "0.11", default-features = false }
-tempfile   = { version = "3", default-features = false }
-thiserror  = { version = "2", default-features = false }
+blake3                = { version = "1", default-features = false }
+hex                   = { version = "0.4", default-features = false }
+infer                 = { version = "0.22", default-features = false }
+redb                  = { version = "5", default-features = false }
+rusqlite              = { version = "0.44", default-features = false }
+sea-query             = { version = "1", default-features = false }
+serde                 = { version = "1", default-features = false }
+serde_json            = { version = "1", default-features = false }
+sha2                  = { version = "0.11", default-features = false }
+tempfile              = { version = "3", default-features = false }
+thiserror             = { version = "2", default-features = false }
+unicode-normalization = { version = "0.1", default-features = false }
