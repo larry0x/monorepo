@@ -623,9 +623,44 @@ define_positive_id!(ConjugationId);
 define_positive_id!(QuestionId);
 
 /// Deterministic random seed for question selection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+///
+/// Serializes as a decimal string in JSON so JavaScript browser clients never
+/// lose precision on 64-bit values above `Number.MAX_SAFE_INTEGER` (2^53 - 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Seed(u64);
+
+impl Serialize for Seed {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0.to_string())
+    }
+}
+
+impl<'de> Deserialize<'de> for Seed {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SeedVisitor;
+
+        impl serde::de::Visitor<'_> for SeedVisitor {
+            type Value = Seed;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a 64-bit unsigned integer or decimal string")
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(Seed::from_u64(value))
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                value
+                    .parse::<u64>()
+                    .map(Seed::from_u64)
+                    .map_err(|_| E::custom(format!("invalid u64 seed string: {value:?}")))
+            }
+        }
+
+        deserializer.deserialize_any(SeedVisitor)
+    }
+}
 
 impl Seed {
     pub const fn from_u64(value: u64) -> Self {
@@ -894,6 +929,18 @@ mod tests {
             Seed::parse_optional("lisboa"),
             Seed::parse_optional("madrid")
         );
+
+        // Seeds above JS Number.MAX_SAFE_INTEGER (2^53 - 1) serialize as exact
+        // decimal strings and deserialize losslessly back to the identical u64.
+        let large = Seed::from_u64(9_007_199_254_740_993);
+        let serialized = serde_json::to_string(&large).unwrap();
+        assert_eq!(serialized, "\"9007199254740993\"");
+        assert_eq!(serde_json::from_str::<Seed>(&serialized).unwrap(), large);
+        assert_eq!(
+            serde_json::from_str::<Seed>("42").unwrap(),
+            Seed::from_u64(42)
+        );
+        assert!(serde_json::from_str::<Seed>("\"not-a-number\"").is_err());
     }
 
     #[test]

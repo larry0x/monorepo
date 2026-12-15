@@ -699,6 +699,7 @@ mod tests {
         let quiz2 = json_body(create2).await;
 
         assert_eq!(quiz1["seed"], quiz2["seed"]);
+        assert!(quiz1["seed"].is_string());
         assert_eq!(quiz1["questions"], quiz2["questions"]);
         let questions = quiz1["questions"].as_array().unwrap();
         assert_eq!(questions.len(), 20);
@@ -811,8 +812,74 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = json_body(res).await;
-        assert!(body["seed"].as_u64().is_some());
+        let seed_str = body["seed"]
+            .as_str()
+            .expect("seed must be serialized as a decimal string");
+        assert!(seed_str.parse::<u64>().is_ok());
         assert_eq!(body["questions"].as_array().unwrap().len(), 20);
+
+        // Seeds above JS Number.MAX_SAFE_INTEGER (2^53 - 1) round-trip as exact
+        // decimal strings between /api/quizzes and /api/quizzes/grade.
+        let large_seed_payload = json!({
+            "language": "spanish-es",
+            "mode": "without_context",
+            "selected_categories": [
+                { "tense": "es_presente_indicativo", "category": "regular_ar" }
+            ],
+            "cefr_max": "A1",
+            "length": 20,
+            "ignore_accents": false,
+            "seed": "9007199254740993"
+        });
+        let large_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/quizzes")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(large_seed_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(large_res.status(), StatusCode::OK);
+        let large_quiz = json_body(large_res).await;
+        assert_eq!(large_quiz["seed"], "9007199254740993");
+        let large_answers: Vec<Value> = large_quiz["questions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|q| json!({ "question_id": q["question_id"], "answer": "x" }))
+            .collect();
+        let large_grade_payload = json!({
+            "language": "spanish-es",
+            "mode": "without_context",
+            "selected_categories": [
+                { "tense": "es_presente_indicativo", "category": "regular_ar" }
+            ],
+            "cefr_max": "A1",
+            "length": 20,
+            "ignore_accents": false,
+            "seed": large_quiz["seed"],
+            "answers": large_answers
+        });
+        let large_grade_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/quizzes/grade")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(large_grade_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(large_grade_res.status(), StatusCode::OK);
+        let large_summary = json_body(large_grade_res).await;
+        assert_eq!(large_summary["seed"], "9007199254740993");
+        assert_eq!(large_summary["total"], 20);
 
         // Requesting 100 with-context questions when none are imported must refuse with 422.
         let insufficient_payload = json!({
