@@ -460,6 +460,8 @@ footer.site-footer {
   font-size: 0.9rem;
 }
 
+button.link.action[hidden],
+button.link[hidden],
 [hidden] {
   display: none;
 }
