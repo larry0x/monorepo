@@ -1,0 +1,1351 @@
+pub mod vocab;
+
+use std::collections::{HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::context::vocab::CefrVocab;
+use crate::domain::{
+    CefrLevel, ConjugatedForm, Infinitive, Language, PersonNumber, TenseMood, VerbCategory,
+};
+use crate::morphology::GeneratedVerb;
+
+/// Embedded, versioned with-context question dataset (`mode = 1`).
+pub const EMBEDDED_CONTEXT_JSON: &str = include_str!("../data/context_questions.json");
+
+/// Raw specification of a single with-context fill-in-the-blank question.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextQuestionSpec {
+    pub language: Language,
+    pub infinitive: Infinitive,
+    pub tense: TenseMood,
+    pub person: PersonNumber,
+    pub cefr_level: CefrLevel,
+    pub sentence_before: String,
+    pub sentence_after: String,
+    pub answer_override: Option<ConjugatedForm>,
+}
+
+/// A with-context question that passed all four verification stages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedContextQuestion {
+    pub language: Language,
+    pub infinitive: Infinitive,
+    pub tense: TenseMood,
+    pub person: PersonNumber,
+    pub category: VerbCategory,
+    pub cefr_level: CefrLevel,
+    pub sentence_before: String,
+    pub sentence_after: String,
+    pub answer_override: Option<ConjugatedForm>,
+    pub expected_answer: ConjugatedForm,
+}
+
+/// Failures raised by the four-stage with-context verification pipeline.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ContextVerificationError {
+    #[error("tense {tense:?} does not belong to language {language:?}")]
+    TenseLanguageMismatch {
+        language: Language,
+        tense: TenseMood,
+    },
+    #[error(
+        "target conjugation not found in ground truth: {language:?} {infinitive} {tense:?} {person:?}"
+    )]
+    UnknownConjugation {
+        language: Language,
+        infinitive: String,
+        tense: TenseMood,
+        person: PersonNumber,
+    },
+    #[error(
+        "verb {infinitive} is {verb_level:?}, exceeding question CEFR level {question_level:?}"
+    )]
+    VerbExceedsQuestionCefr {
+        infinitive: String,
+        verb_level: CefrLevel,
+        question_level: CefrLevel,
+    },
+    #[error("malformed sentence: {0}")]
+    MalformedSentence(String),
+    #[error("mesoclisis is forbidden: {0}")]
+    MesoclisisForbidden(String),
+    #[error("unexpected answer_override `{0}` for a non-proclisis context")]
+    UnexpectedAnswerOverride(String),
+    #[error("European Portuguese proclisis trigger requires answer_override `{expected}`")]
+    MissingProclisisOverride { expected: String },
+    #[error("answer_override `{found}` does not match expected proclitic form `{expected}`")]
+    MismatchedProclisisOverride { expected: String, found: String },
+    #[error("regional dialect violation: disallowed marker `{marker}`")]
+    DialectViolation { marker: String },
+    #[error("word `{word}` exceeds question CEFR level {max_level:?}")]
+    VocabularyCeilingExceeded { word: String, max_level: CefrLevel },
+    #[error("sentence lacks an unambiguous temporal/syntactic cue for {tense:?}")]
+    MissingTenseCue { tense: TenseMood },
+    #[error("sentence lacks an unambiguous subject/vocative cue for {person:?}")]
+    MissingPersonCue { person: PersonNumber },
+    #[error("duplicate context sentence for {infinitive} {tense:?} {person:?}")]
+    DuplicateQuestion {
+        infinitive: String,
+        tense: TenseMood,
+        person: PersonNumber,
+    },
+}
+
+struct GroundTruthEntry {
+    verb_cefr: CefrLevel,
+    is_reflexive: bool,
+    category: VerbCategory,
+    canonical_form: ConjugatedForm,
+}
+
+/// Four-stage automated verifier for with-context fill-in-the-blank questions.
+pub struct ContextVerifier {
+    ground_truth: HashMap<(Language, String, TenseMood, PersonNumber), GroundTruthEntry>,
+    pt_vocab: CefrVocab,
+    es_vocab: CefrVocab,
+}
+
+impl ContextVerifier {
+    pub fn new(verbs: &[GeneratedVerb]) -> Self {
+        let mut ground_truth = HashMap::new();
+        for verb in verbs {
+            for conj in &verb.conjugations {
+                ground_truth.insert(
+                    (
+                        verb.language,
+                        verb.infinitive.as_str().to_owned(),
+                        conj.tense,
+                        conj.person,
+                    ),
+                    GroundTruthEntry {
+                        verb_cefr: verb.cefr_level,
+                        is_reflexive: verb.is_reflexive,
+                        category: conj.category,
+                        canonical_form: conj.form.clone(),
+                    },
+                );
+            }
+        }
+        Self {
+            ground_truth,
+            pt_vocab: CefrVocab::build(Language::PortuguesePt, verbs),
+            es_vocab: CefrVocab::build(Language::SpanishEs, verbs),
+        }
+    }
+
+    /// Verifies a single with-context question across all four pipeline stages.
+    pub fn verify_one(
+        &self,
+        spec: &ContextQuestionSpec,
+    ) -> Result<VerifiedContextQuestion, ContextVerificationError> {
+        // Stage 1: Ground truth, sentence shape, mesoclisis, and proclisis rules.
+        if spec.tense.language() != spec.language {
+            return Err(ContextVerificationError::TenseLanguageMismatch {
+                language: spec.language,
+                tense: spec.tense,
+            });
+        }
+        if let Some(ovr) = &spec.answer_override
+            && looks_like_mesoclisis(ovr.as_str())
+        {
+            return Err(ContextVerificationError::MesoclisisForbidden(
+                ovr.as_str().to_owned(),
+            ));
+        }
+
+        let key = (
+            spec.language,
+            spec.infinitive.as_str().to_owned(),
+            spec.tense,
+            spec.person,
+        );
+        let entry = self.ground_truth.get(&key).ok_or_else(|| {
+            ContextVerificationError::UnknownConjugation {
+                language: spec.language,
+                infinitive: spec.infinitive.as_str().to_owned(),
+                tense: spec.tense,
+                person: spec.person,
+            }
+        })?;
+
+        if !entry.verb_cefr.is_within(spec.cefr_level) {
+            return Err(ContextVerificationError::VerbExceedsQuestionCefr {
+                infinitive: spec.infinitive.as_str().to_owned(),
+                verb_level: entry.verb_cefr,
+                question_level: spec.cefr_level,
+            });
+        }
+
+        validate_sentence_shape(&spec.sentence_before, &spec.sentence_after)?;
+
+        let expected_answer = verify_proclisis_and_answer(spec, entry)?;
+
+        // Stage 2: Regional dialect filter (reject Brazilian PT / Latin American ES markers).
+        check_regional_dialect(spec.language, &spec.sentence_before, &spec.sentence_after)?;
+
+        // Stage 3: CEFR vocabulary ceiling check on every non-target word.
+        let vocab = match spec.language {
+            Language::PortuguesePt => &self.pt_vocab,
+            Language::SpanishEs => &self.es_vocab,
+        };
+        check_vocabulary_ceiling(
+            vocab,
+            spec.cefr_level,
+            &spec.sentence_before,
+            &spec.sentence_after,
+        )?;
+
+        // Stage 4: Unambiguity check (explicit temporal/syntactic tense cue + person cue).
+        check_tense_and_person_cues(spec, entry.is_reflexive)?;
+
+        Ok(VerifiedContextQuestion {
+            language: spec.language,
+            infinitive: spec.infinitive.clone(),
+            tense: spec.tense,
+            person: spec.person,
+            category: entry.category,
+            cefr_level: spec.cefr_level,
+            sentence_before: spec.sentence_before.clone(),
+            sentence_after: spec.sentence_after.clone(),
+            answer_override: spec.answer_override.clone(),
+            expected_answer,
+        })
+    }
+
+    /// Verifies an entire batch of with-context questions, also rejecting duplicates.
+    pub fn verify_all(
+        &self,
+        specs: &[ContextQuestionSpec],
+    ) -> Result<Vec<VerifiedContextQuestion>, ContextVerificationError> {
+        let mut seen = HashSet::with_capacity(specs.len());
+        let mut out = Vec::with_capacity(specs.len());
+        for spec in specs {
+            let verified = self.verify_one(spec)?;
+            let dedup_key = (
+                spec.language,
+                spec.infinitive.as_str().to_owned(),
+                spec.tense,
+                spec.person,
+                spec.sentence_before.clone(),
+                spec.sentence_after.clone(),
+            );
+            if !seen.insert(dedup_key) {
+                return Err(ContextVerificationError::DuplicateQuestion {
+                    infinitive: spec.infinitive.as_str().to_owned(),
+                    tense: spec.tense,
+                    person: spec.person,
+                });
+            }
+            out.push(verified);
+        }
+        Ok(out)
+    }
+}
+
+/// Parses and verifies the embedded with-context question dataset against `verbs`.
+pub fn load_embedded_context_questions(
+    verbs: &[GeneratedVerb],
+) -> Result<Vec<VerifiedContextQuestion>, String> {
+    let specs: Vec<ContextQuestionSpec> = serde_json::from_str(EMBEDDED_CONTEXT_JSON)
+        .map_err(|e| format!("failed to parse embedded context_questions.json: {e}"))?;
+    let verifier = ContextVerifier::new(verbs);
+    verifier
+        .verify_all(&specs)
+        .map_err(|e| format!("context dataset verification failed: {e}"))
+}
+
+fn looks_like_mesoclisis(form: &str) -> bool {
+    ["-me-", "-te-", "-se-", "-nos-"]
+        .iter()
+        .any(|pat| form.contains(pat))
+}
+
+fn validate_sentence_shape(before: &str, after: &str) -> Result<(), ContextVerificationError> {
+    if before.trim().is_empty() && after.trim().is_empty() {
+        return Err(ContextVerificationError::MalformedSentence(
+            "sentence has no context around the blank".into(),
+        ));
+    }
+    if before.contains("___") || after.contains("___") {
+        return Err(ContextVerificationError::MalformedSentence(
+            "blank placeholder `___` must not appear inside sentence_before or sentence_after"
+                .into(),
+        ));
+    }
+    if !before.is_empty()
+        && !before.ends_with(' ')
+        && !before.ends_with('¡')
+        && !before.ends_with('¿')
+    {
+        return Err(ContextVerificationError::MalformedSentence(format!(
+            "sentence_before must end with a space or opening punctuation: {before:?}"
+        )));
+    }
+    let after_trimmed = after.trim_end();
+    if !matches!(after_trimmed.chars().last(), Some('.' | '?' | '!')) {
+        return Err(ContextVerificationError::MalformedSentence(format!(
+            "sentence_after must end with terminal punctuation (. ? !): {after:?}"
+        )));
+    }
+    if !after.is_empty()
+        && !after.starts_with(' ')
+        && !after.starts_with('.')
+        && !after.starts_with(',')
+        && !after.starts_with('?')
+        && !after.starts_with('!')
+    {
+        return Err(ContextVerificationError::MalformedSentence(format!(
+            "sentence_after must begin with a space or punctuation: {after:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Derives the European Portuguese proclitic form from a canonical enclitic form
+/// (for example, `levanto-me` -> `me levanto`; `levantamo-nos` -> `nos levantamos`).
+pub fn derive_pt_proclitic(enclitic: &str) -> Option<String> {
+    let (verb_part, clitic) = enclitic.rsplit_once('-')?;
+    if clitic == "nos" {
+        Some(format!("nos {verb_part}s"))
+    } else {
+        Some(format!("{clitic} {verb_part}"))
+    }
+}
+
+/// Checks whether the active clause immediately preceding the blank contains a
+/// European Portuguese proclisis trigger (excluding temporal phrases like
+/// `todos os dias`).
+fn pt_clause_triggers_proclisis(sentence_before: &str) -> bool {
+    let clause = sentence_before
+        .rsplit([',', ';', ':'])
+        .next()
+        .unwrap_or(sentence_before);
+    let tokens: Vec<String> = tokenize(clause);
+    for (idx, tok) in tokens.iter().enumerate() {
+        if matches!(
+            tok.as_str(),
+            "não"
+                | "nunca"
+                | "jamais"
+                | "já"
+                | "também"
+                | "ainda"
+                | "só"
+                | "apenas"
+                | "ninguém"
+                | "nada"
+                | "quem"
+                | "onde"
+                | "que"
+                | "porque"
+                | "embora"
+                | "sempre"
+        ) {
+            return true;
+        }
+        if tok == "todos" {
+            let next = tokens.get(idx + 1).map(String::as_str);
+            if !matches!(next, Some("os" | "as")) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn verify_proclisis_and_answer(
+    spec: &ContextQuestionSpec,
+    entry: &GroundTruthEntry,
+) -> Result<ConjugatedForm, ContextVerificationError> {
+    if spec.language == Language::PortuguesePt && entry.is_reflexive && !spec.tense.is_imperative()
+    {
+        let triggers_proclisis = pt_clause_triggers_proclisis(&spec.sentence_before);
+        let expected_proclitic =
+            derive_pt_proclitic(entry.canonical_form.as_str()).ok_or_else(|| {
+                ContextVerificationError::MalformedSentence(format!(
+                    "expected enclitic hyphen in {}",
+                    entry.canonical_form.as_str()
+                ))
+            })?;
+        if triggers_proclisis {
+            match &spec.answer_override {
+                None => {
+                    return Err(ContextVerificationError::MissingProclisisOverride {
+                        expected: expected_proclitic,
+                    });
+                },
+                Some(ovr) if ovr.as_str() != expected_proclitic => {
+                    return Err(ContextVerificationError::MismatchedProclisisOverride {
+                        expected: expected_proclitic,
+                        found: ovr.as_str().to_owned(),
+                    });
+                },
+                Some(ovr) => return Ok(ovr.clone()),
+            }
+        }
+    }
+
+    if let Some(ovr) = &spec.answer_override {
+        return Err(ContextVerificationError::UnexpectedAnswerOverride(
+            ovr.as_str().to_owned(),
+        ));
+    }
+
+    Ok(entry.canonical_form.clone())
+}
+
+const BR_PORTUGUESE_MARKERS: &[&str] = &[
+    "ônibus",
+    "trem",
+    "celular",
+    "sorvete",
+    "geladeira",
+    "banheiro",
+    "xícara",
+    "suco",
+    "abacaxi",
+    "caminhão",
+    "esporte",
+    "macarrão",
+    "tô",
+    "tá",
+    "pra",
+    "pro",
+    "cadê",
+    "moleque",
+    "legal",
+];
+
+const LATAM_SPANISH_MARKERS: &[&str] = &[
+    "computadora",
+    "celular",
+    "carro",
+    "manejar",
+    "platicar",
+    "camión",
+    "boleto",
+    "mesero",
+    "mesera",
+    "jugo",
+    "palta",
+    "frijoles",
+    "estacionamiento",
+    "departamento",
+    "chamarra",
+    "lentes",
+    "recámara",
+    "alberca",
+    "banqueta",
+    "vos",
+    "tenés",
+    "podés",
+    "sos",
+    "hablás",
+    "comés",
+    "vivís",
+];
+
+fn check_regional_dialect(
+    language: Language,
+    before: &str,
+    after: &str,
+) -> Result<(), ContextVerificationError> {
+    let combined = format!("{before} {after}");
+    let tokens = tokenize(&combined);
+    let lowered = combined.to_lowercase();
+
+    match language {
+        Language::PortuguesePt => {
+            if lowered.contains("café da manhã") {
+                return Err(ContextVerificationError::DialectViolation {
+                    marker: "café da manhã".into(),
+                });
+            }
+            for tok in &tokens {
+                if BR_PORTUGUESE_MARKERS.contains(&tok.as_str()) {
+                    return Err(ContextVerificationError::DialectViolation {
+                        marker: tok.clone(),
+                    });
+                }
+            }
+            // Reject Brazilian `estar + gerúndio` progressive (`estou falando`).
+            for pair in tokens.windows(2) {
+                if matches!(
+                    pair[0].as_str(),
+                    "estou" | "estás" | "está" | "estamos" | "estão"
+                ) && (pair[1].ends_with("ando")
+                    || pair[1].ends_with("endo")
+                    || pair[1].ends_with("indo"))
+                {
+                    return Err(ContextVerificationError::DialectViolation {
+                        marker: format!("{} {}", pair[0], pair[1]),
+                    });
+                }
+            }
+        },
+        Language::SpanishEs => {
+            for tok in &tokens {
+                if LATAM_SPANISH_MARKERS.contains(&tok.as_str()) {
+                    return Err(ContextVerificationError::DialectViolation {
+                        marker: tok.clone(),
+                    });
+                }
+            }
+        },
+    }
+    Ok(())
+}
+
+fn check_vocabulary_ceiling(
+    vocab: &CefrVocab,
+    max_level: CefrLevel,
+    before: &str,
+    after: &str,
+) -> Result<(), ContextVerificationError> {
+    for tok in tokenize(before).into_iter().chain(tokenize(after)) {
+        if !vocab.allows(&tok, max_level) {
+            return Err(ContextVerificationError::VocabularyCeilingExceeded {
+                word: tok,
+                max_level,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn tokenize(text: &str) -> Vec<String> {
+    text.split(|c: char| !(c.is_alphabetic() || c.is_ascii_digit() || c == '-'))
+        .map(|s| s.trim_matches('-').to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn check_tense_and_person_cues(
+    spec: &ContextQuestionSpec,
+    _is_reflexive: bool,
+) -> Result<(), ContextVerificationError> {
+    let full_lower = format!("{} {}", spec.sentence_before, spec.sentence_after).to_lowercase();
+    let tokens = tokenize(&full_lower);
+
+    let has_tense_cue = match spec.tense {
+        TenseMood::PtPresenteIndicativo => contains_any_phrase(
+            &full_lower,
+            &[
+                "todos os dias",
+                "todas as manhãs",
+                "todas as tardes",
+                "todas as noites",
+                "todas as semanas",
+                "sempre",
+                "normalmente",
+                "geralmente",
+                "nunca",
+                "agora",
+                "hoje em dia",
+                "ainda hoje",
+                "frequentemente",
+                "muitas vezes",
+                "às vezes",
+                "aos sábados",
+                "aos domingos",
+                "neste momento",
+                "cada dia",
+                "de manhã",
+                "todos os anos",
+                "em portugal",
+                "no inverno",
+                "no verão",
+            ],
+        ),
+        TenseMood::PtPreteritoPerfeitoSimples => contains_any_phrase(
+            &full_lower,
+            &[
+                "ontem",
+                "anteontem",
+                "na semana passada",
+                "no mês passado",
+                "no ano passado",
+                "no domingo passado",
+                "no sábado passado",
+                "no verão passado",
+                "há dois dias",
+                "há três dias",
+                "esta manhã",
+                "em 2020",
+                "em 2022",
+                "em 2024",
+            ],
+        ),
+        TenseMood::PtPreteritoImperfeito => contains_any_phrase(
+            &full_lower,
+            &[
+                "quando era criança",
+                "quando eu era criança",
+                "quando era jovem",
+                "quando eu era jovem",
+                "quando éramos crianças",
+                "quando eram crianças",
+                "antigamente",
+                "dantes",
+                "naquela época",
+                "todos os verões",
+                "todos os invernos",
+                "antes,",
+                "enquanto",
+                "na infância",
+            ],
+        ),
+        TenseMood::PtFuturoIndicativo => contains_any_phrase(
+            &full_lower,
+            &[
+                "amanhã",
+                "na próxima semana",
+                "no próximo mês",
+                "no próximo ano",
+                "em breve",
+                "brevemente",
+                "daqui a",
+                "em 2030",
+                "onde ",
+                "quem ",
+                "que horas",
+                "quantos",
+                "mais tarde",
+            ],
+        ),
+        TenseMood::PtImperativoAfirmativo => {
+            full_lower.contains('!') || full_lower.contains("por favor")
+        },
+        TenseMood::EsPresenteIndicativo => contains_any_phrase(
+            &full_lower,
+            &[
+                "todos los días",
+                "todas las mañanas",
+                "todas las tardes",
+                "todas las noches",
+                "todas las semanas",
+                "todos los meses",
+                "todos los lunes",
+                "siempre",
+                "normalmente",
+                "generalmente",
+                "habitualmente",
+                "nunca",
+                "a veces",
+                "muchas veces",
+                "frecuentemente",
+                "los sábados",
+                "los domingos",
+                "cada día",
+                "cada semana",
+                "actualmente",
+                "en españa",
+                "en invierno",
+                "en verano",
+            ],
+        ),
+        TenseMood::EsEstarGerundio => contains_any_phrase(
+            &full_lower,
+            &[
+                "ahora mismo",
+                "en este momento",
+                "ahora,",
+                "ahora ",
+                "mira,",
+                "escucha,",
+                "todavía",
+            ],
+        ),
+        TenseMood::EsPreteritoPerfectoCompuesto => contains_any_phrase(
+            &full_lower,
+            &[
+                "hoy",
+                "esta mañana",
+                "esta tarde",
+                "esta semana",
+                "este mes",
+                "este año",
+                "todavía no",
+                "ya ",
+                "últimamente",
+                "alguna vez",
+                "nunca",
+            ],
+        ),
+        TenseMood::EsPreteritoIndefinido => contains_any_phrase(
+            &full_lower,
+            &[
+                "ayer",
+                "anteayer",
+                "anoche",
+                "la semana pasada",
+                "el mes pasado",
+                "el año pasado",
+                "el domingo pasado",
+                "el sábado pasado",
+                "el verano pasado",
+                "hace dos días",
+                "hace tres días",
+                "en 2020",
+                "en 2022",
+                "en 2024",
+            ],
+        ),
+        TenseMood::EsPreteritoImperfecto => contains_any_phrase(
+            &full_lower,
+            &[
+                "cuando era niño",
+                "cuando era niña",
+                "cuando era joven",
+                "cuando éramos niños",
+                "cuando eran niños",
+                "antiguamente",
+                "en aquella época",
+                "todos los veranos",
+                "todos los inviernos",
+                "antes,",
+                "mientras",
+                "en la infancia",
+                "de niño",
+                "de niña",
+            ],
+        ),
+        TenseMood::EsFuturoSimple => contains_any_phrase(
+            &full_lower,
+            &[
+                "mañana",
+                "la próxima semana",
+                "el próximo mes",
+                "el próximo año",
+                "pronto",
+                "dentro de",
+                "en 2030",
+                "más tarde",
+                "dónde ",
+                "quién ",
+                "qué hora",
+            ],
+        ),
+        TenseMood::EsImperativoAfirmativo => {
+            full_lower.contains('!') || full_lower.contains("por favor")
+        },
+    };
+
+    if !has_tense_cue {
+        return Err(ContextVerificationError::MissingTenseCue { tense: spec.tense });
+    }
+
+    let has_person_cue = if spec.tense.is_imperative() {
+        match (spec.language, spec.person) {
+            (Language::PortuguesePt, PersonNumber::SecondSingular) => contains_any_token(
+                &tokens,
+                &[
+                    "ana", "joão", "pedro", "maria", "carlos", "sofia", "tiago", "inês", "miguel",
+                    "rita", "filho", "filha", "irmão", "irmã", "teu", "tua", "teus", "tuas", "tu",
+                ],
+            ),
+            (Language::PortuguesePt, PersonNumber::ThirdSingular) => contains_any_token(
+                &tokens,
+                &["senhor", "senhora", "dona", "doutor", "doutora", "você"],
+            ),
+            (Language::PortuguesePt, PersonNumber::ThirdPlural) => contains_any_token(
+                &tokens,
+                &[
+                    "meninos", "meninas", "amigos", "amigas", "senhores", "senhoras", "alunos",
+                    "vocês", "todos",
+                ],
+            ),
+            (Language::SpanishEs, PersonNumber::SecondSingular) => contains_any_token(
+                &tokens,
+                &[
+                    "ana", "juan", "pedro", "maría", "carlos", "sofía", "pablo", "elena", "lucía",
+                    "miguel", "javier", "laura", "david", "hijo", "hija", "hermano", "hermana",
+                    "tu", "tus", "tú",
+                ],
+            ),
+            (Language::SpanishEs, PersonNumber::ThirdSingular) => {
+                contains_any_token(&tokens, &["señor", "señora", "usted", "doctor", "doctora"])
+            },
+            (Language::SpanishEs, PersonNumber::ThirdPlural) => contains_any_token(
+                &tokens,
+                &[
+                    "chicos", "chicas", "niños", "niñas", "amigos", "amigas", "señores", "señoras",
+                    "ustedes", "todos",
+                ],
+            ),
+            _ => false,
+        }
+    } else {
+        match (spec.language, spec.person) {
+            (Language::PortuguesePt, PersonNumber::FirstSingular) => {
+                contains_any_token(&tokens, &["eu"])
+            },
+            (Language::PortuguesePt, PersonNumber::SecondSingular) => {
+                contains_any_token(&tokens, &["tu"])
+            },
+            (Language::PortuguesePt, PersonNumber::ThirdSingular) => {
+                // Allow explicit 3sg pronouns, named subjects, singular nouns, or impersonal weather/haver.
+                matches!(spec.infinitive.as_str(), "chover" | "nevar" | "haver")
+                    || contains_any_token(
+                        &tokens,
+                        &[
+                            "ele",
+                            "ela",
+                            "você",
+                            "joão",
+                            "maria",
+                            "ana",
+                            "pedro",
+                            "carlos",
+                            "sofia",
+                            "inês",
+                            "tiago",
+                            "miguel",
+                            "rita",
+                            "pai",
+                            "mãe",
+                            "irmão",
+                            "irmã",
+                            "filho",
+                            "filha",
+                            "amigo",
+                            "amiga",
+                            "professor",
+                            "professora",
+                            "médico",
+                            "médica",
+                            "chefe",
+                            "loja",
+                            "comboio",
+                            "autocarro",
+                            "filme",
+                            "aula",
+                            "escola",
+                            "criança",
+                            "bebé",
+                            "cão",
+                            "gato",
+                            "carro",
+                            "livro",
+                            "restaurante",
+                            "hotel",
+                            "empresa",
+                            "quem",
+                            "ninguém",
+                            "alguém",
+                            "senhor",
+                            "senhora",
+                            "vizinho",
+                            "vizinha",
+                            "tempo",
+                            "preço",
+                            "conta",
+                            "água",
+                            "sol",
+                            "vento",
+                            "avô",
+                            "avó",
+                            "marido",
+                            "mulher",
+                            "homem",
+                            "rapaz",
+                            "rapariga",
+                            "aluno",
+                            "aluna",
+                            "cliente",
+                            "gerente",
+                            "avião",
+                            "festa",
+                            "curso",
+                            "museu",
+                            "regra",
+                            "roupa",
+                            "neve",
+                            "programa",
+                            "bilhete",
+                            "diretor",
+                            "sobrinha",
+                            "bairro",
+                            "motorista",
+                        ],
+                    )
+            },
+            (Language::PortuguesePt, PersonNumber::FirstPlural) => {
+                contains_any_token(&tokens, &["nós"])
+            },
+            (Language::PortuguesePt, PersonNumber::ThirdPlural) => contains_any_token(
+                &tokens,
+                &[
+                    "eles",
+                    "elas",
+                    "vocês",
+                    "pais",
+                    "filhos",
+                    "filhas",
+                    "irmãos",
+                    "irmãs",
+                    "amigos",
+                    "amigas",
+                    "alunos",
+                    "alunas",
+                    "professores",
+                    "crianças",
+                    "pessoas",
+                    "meninos",
+                    "meninas",
+                    "colegas",
+                    "vizinhos",
+                    "lojas",
+                    "comboios",
+                    "carros",
+                    "clientes",
+                    "turistas",
+                    "cães",
+                    "gatos",
+                    "senhores",
+                    "senhoras",
+                    "todos",
+                    "primos",
+                    "primas",
+                    "tradições",
+                ],
+            ),
+            (Language::SpanishEs, PersonNumber::FirstSingular) => {
+                contains_any_token(&tokens, &["yo"])
+            },
+            (Language::SpanishEs, PersonNumber::SecondSingular) => {
+                contains_any_token(&tokens, &["tú"])
+            },
+            (Language::SpanishEs, PersonNumber::ThirdSingular) => {
+                matches!(spec.infinitive.as_str(), "llover" | "nevar" | "haber")
+                    || contains_any_token(
+                        &tokens,
+                        &[
+                            "él",
+                            "ella",
+                            "usted",
+                            "juan",
+                            "maría",
+                            "ana",
+                            "pedro",
+                            "carlos",
+                            "sofía",
+                            "pablo",
+                            "elena",
+                            "lucía",
+                            "miguel",
+                            "javier",
+                            "laura",
+                            "david",
+                            "carmen",
+                            "padre",
+                            "madre",
+                            "hermano",
+                            "hermana",
+                            "hijo",
+                            "hija",
+                            "amigo",
+                            "amiga",
+                            "profesor",
+                            "profesora",
+                            "médico",
+                            "médica",
+                            "jefe",
+                            "jefa",
+                            "tienda",
+                            "tren",
+                            "autobús",
+                            "película",
+                            "clase",
+                            "escuela",
+                            "niño",
+                            "niña",
+                            "bebé",
+                            "perro",
+                            "gato",
+                            "coche",
+                            "libro",
+                            "restaurante",
+                            "hotel",
+                            "empresa",
+                            "quién",
+                            "nadie",
+                            "alguien",
+                            "señor",
+                            "señora",
+                            "vecino",
+                            "vecina",
+                            "tiempo",
+                            "precio",
+                            "cuenta",
+                            "agua",
+                            "sol",
+                            "viento",
+                            "abuelo",
+                            "abuela",
+                            "marido",
+                            "mujer",
+                            "hombre",
+                            "chico",
+                            "chica",
+                            "alumno",
+                            "alumna",
+                            "estudiante",
+                            "cliente",
+                            "director",
+                            "directora",
+                            "camarero",
+                            "fiesta",
+                            "familia",
+                            "examen",
+                            "biblioteca",
+                            "regla",
+                            "lluvia",
+                            "mercado",
+                            "barrio",
+                            "piso",
+                            "turista",
+                            "jorge",
+                            "isabel",
+                            "programa",
+                        ],
+                    )
+            },
+            (Language::SpanishEs, PersonNumber::FirstPlural) => {
+                contains_any_token(&tokens, &["nosotros", "nosotras"])
+            },
+            (Language::SpanishEs, PersonNumber::ThirdPlural) => contains_any_token(
+                &tokens,
+                &[
+                    "ellos",
+                    "ellas",
+                    "ustedes",
+                    "padres",
+                    "hijos",
+                    "hijas",
+                    "hermanos",
+                    "hermanas",
+                    "amigos",
+                    "amigas",
+                    "alumnos",
+                    "alumnas",
+                    "estudiantes",
+                    "profesores",
+                    "niños",
+                    "niñas",
+                    "personas",
+                    "chicos",
+                    "chicas",
+                    "compañeros",
+                    "vecinos",
+                    "tiendas",
+                    "trenes",
+                    "coches",
+                    "clientes",
+                    "turistas",
+                    "perros",
+                    "gatos",
+                    "señores",
+                    "señoras",
+                    "todos",
+                    "fiestas",
+                ],
+            ),
+        }
+    };
+
+    if !has_person_cue {
+        return Err(ContextVerificationError::MissingPersonCue {
+            person: spec.person,
+        });
+    }
+
+    Ok(())
+}
+
+fn contains_any_phrase(haystack: &str, phrases: &[&str]) -> bool {
+    phrases.iter().any(|p| haystack.contains(p))
+}
+
+fn contains_any_token(tokens: &[String], candidates: &[&str]) -> bool {
+    tokens.iter().any(|t| candidates.contains(&t.as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dataset::build_ground_truth;
+
+    fn verifier() -> ContextVerifier {
+        ContextVerifier::new(&build_ground_truth())
+    }
+
+    #[test]
+    fn accepts_valid_portuguese_enclisis_and_proclisis() {
+        let v = verifier();
+
+        let enclisis = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("levantar-se").unwrap(),
+            tense: TenseMood::PtPresenteIndicativo,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos os dias eu ".into(),
+            sentence_after: " às sete horas.".into(),
+            answer_override: None,
+        };
+        let ok = v.verify_one(&enclisis).unwrap();
+        assert_eq!(ok.expected_answer.as_str(), "levanto-me");
+
+        let proclisis = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("levantar-se").unwrap(),
+            tense: TenseMood::PtPresenteIndicativo,
+            person: PersonNumber::FirstPlural,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Aos domingos nós nunca ".into(),
+            sentence_after: " cedo.".into(),
+            answer_override: Some(ConjugatedForm::new("nos levantamos").unwrap()),
+        };
+        let ok2 = v.verify_one(&proclisis).unwrap();
+        assert_eq!(ok2.expected_answer.as_str(), "nos levantamos");
+    }
+
+    #[test]
+    fn rejects_missing_or_mismatched_proclisis_override() {
+        let v = verifier();
+        let missing = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("levantar-se").unwrap(),
+            tense: TenseMood::PtPresenteIndicativo,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos os dias eu não ".into(),
+            sentence_after: " tarde.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&missing),
+            Err(ContextVerificationError::MissingProclisisOverride { .. })
+        ));
+
+        let wrong = ContextQuestionSpec {
+            answer_override: Some(ConjugatedForm::new("levanto-me").unwrap()),
+            ..missing
+        };
+        assert!(matches!(
+            v.verify_one(&wrong),
+            Err(ContextVerificationError::MismatchedProclisisOverride { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_mesoclisis() {
+        let v = verifier();
+        let spec = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("levantar-se").unwrap(),
+            tense: TenseMood::PtFuturoIndicativo,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Amanhã eu ".into(),
+            sentence_after: " cedo.".into(),
+            answer_override: Some(ConjugatedForm::new("levantar-me-ei").unwrap()),
+        };
+        assert!(matches!(
+            v.verify_one(&spec),
+            Err(ContextVerificationError::MesoclisisForbidden(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_brazilian_portuguese_and_latam_spanish_markers() {
+        let v = verifier();
+
+        let br_lex = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("tomar").unwrap(),
+            tense: TenseMood::PtPresenteIndicativo,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos os dias eu ".into(),
+            sentence_after: " o ônibus para casa.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&br_lex),
+            Err(ContextVerificationError::DialectViolation { .. })
+        ));
+
+        let br_gerund = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("falar").unwrap(),
+            tense: TenseMood::PtPresenteIndicativo,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Agora eu estou falando e ".into(),
+            sentence_after: " muito.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&br_gerund),
+            Err(ContextVerificationError::DialectViolation { .. })
+        ));
+
+        let latam = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("comprar").unwrap(),
+            tense: TenseMood::EsPreteritoIndefinido,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Ayer yo ".into(),
+            sentence_after: " una computadora nueva.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&latam),
+            Err(ContextVerificationError::DialectViolation { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_above_cefr_vocabulary_and_above_cefr_verb() {
+        let v = verifier();
+
+        // Unknown / C1 vocabulary word in an A1 sentence.
+        let hard_word = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("hablar").unwrap(),
+            tense: TenseMood::EsPresenteIndicativo,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Siempre yo ".into(),
+            sentence_after: " sobre epistemología.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&hard_word),
+            Err(ContextVerificationError::VocabularyCeilingExceeded { .. })
+        ));
+
+        // A2 verb placed inside an A1 question.
+        let a2_verb_in_a1 = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("agradecer").unwrap(),
+            tense: TenseMood::PtPresenteIndicativo,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos os dias eu ".into(),
+            sentence_after: " a ajuda.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&a2_verb_in_a1),
+            Err(ContextVerificationError::VerbExceedsQuestionCefr { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_ambiguous_blanks_lacking_tense_or_person_cues() {
+        let v = verifier();
+
+        let no_tense_cue = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("falar").unwrap(),
+            tense: TenseMood::PtPreteritoPerfeitoSimples,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Eu ".into(),
+            sentence_after: " com o meu amigo.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&no_tense_cue),
+            Err(ContextVerificationError::MissingTenseCue { .. })
+        ));
+
+        let no_person_cue = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("hablar").unwrap(),
+            tense: TenseMood::EsPreteritoIndefinido,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Ayer ".into(),
+            sentence_after: " en casa.".into(),
+            answer_override: None,
+        };
+        assert!(matches!(
+            v.verify_one(&no_person_cue),
+            Err(ContextVerificationError::MissingPersonCue { .. })
+        ));
+    }
+
+    #[test]
+    fn embedded_context_dataset_passes_all_four_stages_and_covers_all_active_buckets() {
+        use std::collections::BTreeSet;
+
+        use crate::db::Database;
+
+        let verbs = build_ground_truth();
+        let verified = load_embedded_context_questions(&verbs)
+            .expect("embedded context dataset must pass all four verification stages");
+
+        // Every active (language, cefr, tense, category) bucket in ground truth must be covered.
+        let mut expected_buckets = BTreeSet::new();
+        for verb in &verbs {
+            for conj in &verb.conjugations {
+                expected_buckets.insert((
+                    verb.language,
+                    verb.cefr_level,
+                    conj.tense,
+                    conj.category,
+                ));
+            }
+        }
+        let mut covered_buckets = BTreeSet::new();
+        for q in &verified {
+            covered_buckets.insert((q.language, q.cefr_level, q.tense, q.category));
+        }
+        let missing: Vec<_> = expected_buckets.difference(&covered_buckets).collect();
+        assert!(
+            missing.is_empty(),
+            "missing with-context coverage for buckets: {missing:?}"
+        );
+
+        // Both languages must support 100-question A1-only with-context sessions.
+        let pt_a1 = verified
+            .iter()
+            .filter(|q| q.language == Language::PortuguesePt && q.cefr_level == CefrLevel::A1)
+            .count();
+        let es_a1 = verified
+            .iter()
+            .filter(|q| q.language == Language::SpanishEs && q.cefr_level == CefrLevel::A1)
+            .count();
+        assert!(
+            pt_a1 >= 100,
+            "expected >= 100 PT A1 context questions, got {pt_a1}"
+        );
+        assert!(
+            es_a1 >= 100,
+            "expected >= 100 ES A1 context questions, got {es_a1}"
+        );
+
+        // Must include European Portuguese proclisis answer_override examples.
+        assert!(
+            verified.iter().any(|q| q.answer_override.is_some()),
+            "expected verified European Portuguese proclisis examples with answer_override"
+        );
+
+        // Seeding into SQLite must be idempotent and maintain foreign-key integrity.
+        let mut db = Database::open_in_memory().unwrap();
+        db.seed_ground_truth(&verbs).unwrap();
+        let first = db.seed_context_questions(&verified).unwrap();
+        let second = db.seed_context_questions(&verified).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first.with_context_questions, verified.len());
+        assert!(db.foreign_key_check_ok().unwrap());
+        db.verify_domain_integrity().unwrap();
+    }
+}

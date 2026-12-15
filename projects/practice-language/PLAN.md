@@ -37,10 +37,11 @@ This is a living document tracking the implementation roadmap, per-phase accepta
 
 ### Phase 2 — With-Context Question Dataset Pipeline (`PR 2`)
 
-- **Status:** Pending
+- **Status:** Done
 - **Deliverables:**
-  - Offline LLM (Large Language Model)-assisted sentence generation and four-stage automated verification pipeline for A1–A2 European Portuguese and European Spanish fill-in-the-blank sentences (ground-truth check with European Portuguese proclisis `answer_override` and mesoclisis rejection, regional dialect filter, CEFR vocabulary ceiling check, and second-pass unambiguity check).
-  - Import verified with-context questions into the versioned dataset and `questions` table, and record any newly integrated upstream attributions in `NOTICE` / dataset metadata as applicable.
+  - Four-stage automated verification pipeline (`src/context.rs`, `src/context/vocab.rs`) for A1–A2 European Portuguese and European Spanish fill-in-the-blank sentences (ground-truth check with European Portuguese proclisis `answer_override` and mesoclisis rejection, regional dialect filter, CEFR vocabulary ceiling check, and temporal/person cue unambiguity check).
+  - Embedded versioned dataset (`data/context_questions.json`, 528 verified sentences covering all 114 active `(language, cefr_level, tense_mood, verb_category)` buckets), SQLite Migration `0002` (partial unique index for idempotent `mode = 1` seeding), `seed_context_questions` preserving manually retired questions and retiring omitted ones, and `verify-context` CLI command.
+  - Because all 528 context sentences are originally authored for this project, `NOTICE` requires no third-party entries.
 - **Acceptance criteria:**
   - Automated verifier unit tests confirm rejection of mismatched answers, dialect violations, above-level vocabulary, mesoclisis, and ambiguous blanks.
   - Dataset integrity tests confirm verified with-context coverage across every active `(language, cefr_level, tense_mood, verb_category)` combination.

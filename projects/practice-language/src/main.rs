@@ -1,3 +1,4 @@
+mod context;
 mod dataset;
 mod db;
 mod domain;
@@ -45,11 +46,15 @@ fn run(args: &[String]) -> Result<(), String> {
             };
             let path = PathBuf::from(db_path);
             let verbs = dataset::build_ground_truth();
+            let context_questions = context::load_embedded_context_questions(&verbs)?;
             let mut database =
                 db::Database::open(&path).map_err(|e| format!("failed to open database: {e}"))?;
-            let counts = database
+            database
                 .seed_ground_truth(&verbs)
-                .map_err(|e| format!("failed to seed database: {e}"))?;
+                .map_err(|e| format!("failed to seed ground truth: {e}"))?;
+            let counts = database
+                .seed_context_questions(&context_questions)
+                .map_err(|e| format!("failed to seed context questions: {e}"))?;
             if !database
                 .foreign_key_check_ok()
                 .map_err(|e| format!("foreign key check error: {e}"))?
@@ -60,12 +65,49 @@ fn run(args: &[String]) -> Result<(), String> {
                 .verify_domain_integrity()
                 .map_err(|e| format!("domain integrity check failed: {e}"))?;
             println!(
-                "seeded {} verbs, {} conjugations, {} mode={} questions",
+                "seeded {} verbs, {} conjugations, {} mode={} questions, {} mode={} questions",
                 counts.verbs,
                 counts.conjugations,
                 counts.without_context_questions,
                 QuestionMode::WithoutContext.id(),
+                counts.with_context_questions,
+                QuestionMode::WithContext.id(),
             );
+            Ok(())
+        },
+        Some("verify-context") => {
+            let verbs = dataset::build_ground_truth();
+            let specs: Vec<context::ContextQuestionSpec> = if let Some(path) = args.get(1) {
+                let raw =
+                    fs::read_to_string(path).map_err(|e| format!("failed to read {path}: {e}"))?;
+                serde_json::from_str(&raw).map_err(|e| format!("failed to parse {path}: {e}"))?
+            } else {
+                serde_json::from_str(context::EMBEDDED_CONTEXT_JSON)
+                    .map_err(|e| format!("failed to parse embedded context dataset: {e}"))?
+            };
+            let verifier = context::ContextVerifier::new(&verbs);
+            let mut failures = 0usize;
+            for (idx, spec) in specs.iter().enumerate() {
+                if let Err(err) = verifier.verify_one(spec) {
+                    eprintln!(
+                        "  [#{idx}] {:?} {} {:?} {:?}: {err}",
+                        spec.language,
+                        spec.infinitive.as_str(),
+                        spec.tense,
+                        spec.person
+                    );
+                    failures += 1;
+                }
+            }
+            if failures > 0 {
+                return Err(format!(
+                    "{failures} context question(s) failed verification"
+                ));
+            }
+            let verified = verifier
+                .verify_all(&specs)
+                .map_err(|e| format!("verification failed: {e}"))?;
+            println!("verified {} with-context questions", verified.len());
             Ok(())
         },
         Some("stats") => {
