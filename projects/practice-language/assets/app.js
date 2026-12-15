@@ -618,11 +618,13 @@
         const summary = await resp.json();
         if (!resp.ok) {
           showQuizError(summary.error || "Unable to grade completed quiz.");
+          quizActionBtn.textContent = "Retry grading →";
           return;
         }
         renderSummary(summary);
       } catch (_err) {
         showQuizError("Network error while grading quiz.");
+        quizActionBtn.textContent = "Retry grading →";
       } finally {
         busy = false;
         quizActionBtn.disabled = false;
@@ -632,6 +634,11 @@
     async function handleQuizSubmit(event) {
       event.preventDefault();
       if (busy || !activeController) {
+        return;
+      }
+
+      if (activeController.phase === "done") {
+        await finishAndGradeQuiz();
         return;
       }
 

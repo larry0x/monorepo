@@ -126,4 +126,12 @@
   assertEq(ctrl.answers[0].answer, "falámos", "first recorded answer");
   assertEq(ctrl.answers[1].question_id, 202, "second recorded question id");
   assertEq(ctrl.answers[1].answer, "pagei", "second recorded answer");
+
+  // Once in the done phase, answers remain intact for retryable final grading.
+  assertEq(ctrl.phase, "done", "remains in done phase for retry");
+  assertEq(
+    ctrl.answers.length,
+    2,
+    "retains all answers across grading retries",
+  );
 })();
