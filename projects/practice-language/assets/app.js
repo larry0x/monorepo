@@ -207,6 +207,7 @@
     let matrixState = "ready";
     let matrixLoadedKey = "";
     let matrixLastPreserve = false;
+    let savedCategorySelection = null;
     let quizSessionId = 0;
     let quizAbortController = null;
     let busy = false;
@@ -258,6 +259,16 @@
     function updateMatchingSummary() {
       const total = computeTotalMatching(getMatrixCheckboxes());
       matrixTotal.textContent = `Matching questions: ${total}`;
+    }
+
+    function snapshotCategorySelection() {
+      const boxes = getMatrixCheckboxes();
+      if (!boxes.some((cb) => !cb.disabled)) {
+        return;
+      }
+      savedCategorySelection = new Set(
+        getSelectedCategories().map((c) => `${c.tense}:${c.category}`),
+      );
     }
 
     function showConfigError(msg) {
@@ -391,13 +402,12 @@
       const slug = languageToSlug(getSelectedLanguage());
       const mode = getSelectedMode();
       const boxes = getMatrixCheckboxes();
-      const hadEnabledCheckboxes = boxes.some((cb) => !cb.disabled);
-      const prevSet =
-        preserveSelection && hadEnabledCheckboxes
-          ? new Set(
-              getSelectedCategories().map((c) => `${c.tense}:${c.category}`),
-            )
-          : null;
+      if (!preserveSelection) {
+        savedCategorySelection = null;
+      } else if (matrixState === "ready") {
+        snapshotCategorySelection();
+      }
+      const prevSet = preserveSelection ? savedCategorySelection : null;
 
       matrixState = "loading";
       for (const cb of boxes) {
@@ -429,6 +439,9 @@
         }
         showConfigError("");
         buildMatrixRows(metadata, prevSet);
+        if (savedCategorySelection === null) {
+          snapshotCategorySelection();
+        }
         updateLanguageNavHighlight(slug);
         matrixLoadedKey = targetKey;
         matrixState = "ready";
@@ -454,6 +467,7 @@
       for (const cb of enabled) {
         cb.checked = !allChecked;
       }
+      snapshotCategorySelection();
       updateMatchingSummary();
     }
 
@@ -853,6 +867,7 @@
 
     matrixBody.addEventListener("change", (event) => {
       if (event.target?.matches('input[type="checkbox"]')) {
+        snapshotCategorySelection();
         updateMatchingSummary();
       }
     });
@@ -862,17 +877,24 @@
       if (!(target instanceof HTMLElement)) {
         return;
       }
+      if (matrixState !== "ready") {
+        return;
+      }
       if (target.id === "matrix-select-all") {
         for (const cb of getMatrixCheckboxes()) {
           if (!cb.disabled) {
             cb.checked = true;
           }
         }
+        snapshotCategorySelection();
         updateMatchingSummary();
       } else if (target.id === "matrix-select-none") {
         for (const cb of getMatrixCheckboxes()) {
-          cb.checked = false;
+          if (!cb.disabled) {
+            cb.checked = false;
+          }
         }
+        snapshotCategorySelection();
         updateMatchingSummary();
       } else if (target.dataset.toggleRow) {
         const rowBoxes = getMatrixCheckboxes().filter(
@@ -950,6 +972,7 @@
     // Initialize cumulative CEFR locking and matching count from SSR HTML.
     updateCefrUi();
     matrixLoadedKey = currentMatrixKey();
+    snapshotCategorySelection();
     updateMatchingSummary();
     syncStartAvailability();
   }
