@@ -4,6 +4,7 @@ members  = ["projects/blobz", "projects/practice-language"]
 
 [workspace.dependencies]
 blake3                = { version = "1", default-features = false }
+clap                  = { version = "4", default-features = false }
 hex                   = { version = "0.4", default-features = false }
 infer                 = { version = "0.22", default-features = false }
 redb                  = { version = "5", default-features = false }

@@ -1,10 +1,22 @@
 use std::process::ExitCode;
 
+use clap::Parser;
 use practice_language::db::Database;
-use practice_language::paths;
+use practice_language::paths::PathArgs;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "practice-language",
+    about = "Web server for practicing verb conjugations"
+)]
+struct Cli {
+    #[command(flatten)]
+    paths: PathArgs,
+}
 
 fn main() -> ExitCode {
-    match run() {
+    let cli = Cli::parse();
+    match run(&cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(msg) => {
             eprintln!("error: {msg}");
@@ -13,8 +25,10 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), String> {
-    let app_paths = paths::resolve_from_env(None, None)
+fn run(cli: &Cli) -> Result<(), String> {
+    let app_paths = cli
+        .paths
+        .resolve()
         .map_err(|e| format!("failed to resolve XDG paths: {e}"))?;
 
     if !app_paths.database_file.exists() {
@@ -40,4 +54,29 @@ fn run() -> Result<(), String> {
         counts.with_context_questions,
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    #[test]
+    fn parses_config_and_data_dir_flags() {
+        let cli = Cli::try_parse_from([
+            "practice-language",
+            "--config",
+            "/etc/pl/config.toml",
+            "--data-dir",
+            "/var/lib/pl",
+        ])
+        .unwrap();
+        let resolved = cli.paths.resolve().unwrap();
+        assert_eq!(resolved.config_file, PathBuf::from("/etc/pl/config.toml"));
+        assert_eq!(
+            resolved.database_file,
+            PathBuf::from("/var/lib/pl/practice-language.sqlite3")
+        );
+    }
 }

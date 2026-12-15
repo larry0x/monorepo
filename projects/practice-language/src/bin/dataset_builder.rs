@@ -1,17 +1,66 @@
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use clap::{Parser, Subcommand};
 use practice_language::context::{self, ContextQuestionSpec, ContextVerifier};
 use practice_language::dataset;
 use practice_language::db::Database;
 use practice_language::domain::QuestionMode;
-use practice_language::paths;
+use practice_language::morphology::GeneratedVerb;
+use practice_language::paths::PathArgs;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "dataset-builder",
+    about = "Offline dataset builder and verifier for practice-language"
+)]
+struct Cli {
+    #[command(flatten)]
+    paths: PathArgs,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Populate verbs, conjugations, and without-context questions into the SQLite database.
+    PopulateGroundTruth {
+        /// Explicit SQLite database path (defaults to XDG data directory).
+        #[arg(long, value_name = "PATH")]
+        db: Option<PathBuf>,
+    },
+    /// Verify and import an external JSON file of with-context questions into the SQLite database.
+    ImportContext {
+        /// External JSON file of candidate with-context questions.
+        input: PathBuf,
+        /// Explicit SQLite database path (defaults to XDG data directory).
+        #[arg(long, value_name = "PATH")]
+        db: Option<PathBuf>,
+    },
+    /// Run the four-stage automated verifier on an external JSON file without touching any database.
+    VerifyContext {
+        /// External JSON file of candidate with-context questions.
+        input: PathBuf,
+    },
+    /// Export the generated ground-truth conjugation dataset as JSON.
+    ExportGroundTruth {
+        /// Output file path (writes to standard output when omitted).
+        #[arg(short, long, value_name = "PATH")]
+        out: Option<PathBuf>,
+    },
+    /// Print verb, conjugation, and question counts from the SQLite database.
+    Stats {
+        /// Explicit SQLite database path (defaults to XDG data directory).
+        #[arg(long, value_name = "PATH")]
+        db: Option<PathBuf>,
+    },
+}
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
-    match run(&args) {
+    let cli = Cli::parse();
+    match run(&cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(msg) => {
             eprintln!("error: {msg}");
@@ -20,14 +69,13 @@ fn main() -> ExitCode {
     }
 }
 
-fn resolve_db_path(explicit: Option<&String>) -> Result<PathBuf, String> {
+fn resolve_db_path(paths: &PathArgs, explicit: Option<&Path>) -> Result<PathBuf, String> {
     match explicit {
-        Some(path) => Ok(PathBuf::from(path)),
-        None => {
-            let app_paths = paths::resolve_from_env(None, None)
-                .map_err(|e| format!("failed to resolve XDG data directory: {e}"))?;
-            Ok(app_paths.database_file)
-        },
+        Some(path) => Ok(path.to_path_buf()),
+        None => paths
+            .resolve()
+            .map(|p| p.database_file)
+            .map_err(|e| format!("failed to resolve XDG data directory: {e}")),
     }
 }
 
@@ -43,7 +91,7 @@ fn ensure_parent_dir(path: &Path) -> Result<(), String> {
 
 fn verify_context_file_verbose(
     input_path: &Path,
-    verbs: &[practice_language::morphology::GeneratedVerb],
+    verbs: &[GeneratedVerb],
 ) -> Result<Vec<context::VerifiedContextQuestion>, String> {
     let raw = fs::read_to_string(input_path)
         .map_err(|e| format!("failed to read {}: {e}", input_path.display()))?;
@@ -73,10 +121,10 @@ fn verify_context_file_verbose(
         .map_err(|e| format!("verification failed: {e}"))
 }
 
-fn run(args: &[String]) -> Result<(), String> {
-    match args.first().map(String::as_str) {
-        Some("populate-ground-truth") => {
-            let db_path = resolve_db_path(args.get(1))?;
+fn run(cli: &Cli) -> Result<(), String> {
+    match &cli.command {
+        Command::PopulateGroundTruth { db } => {
+            let db_path = resolve_db_path(&cli.paths, db.as_deref())?;
             ensure_parent_dir(&db_path)?;
             let verbs = dataset::build_ground_truth();
             let mut database = Database::open(&db_path)
@@ -103,18 +151,12 @@ fn run(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         },
-        Some("import-context") => {
-            let Some(input) = args.get(1) else {
-                return Err(
-                    "usage: dataset-builder import-context <input.json> [sqlite-path]".into(),
-                );
-            };
-            let input_path = PathBuf::from(input);
-            let db_path = resolve_db_path(args.get(2))?;
+        Command::ImportContext { input, db } => {
+            let db_path = resolve_db_path(&cli.paths, db.as_deref())?;
             ensure_parent_dir(&db_path)?;
 
             let verbs = dataset::build_ground_truth();
-            let verified = verify_context_file_verbose(&input_path, &verbs)?;
+            let verified = verify_context_file_verbose(input, &verbs)?;
             let mut database = Database::open(&db_path)
                 .map_err(|e| format!("failed to open {}: {e}", db_path.display()))?;
             let counts = database
@@ -141,30 +183,27 @@ fn run(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         },
-        Some("verify-context") => {
-            let Some(input) = args.get(1) else {
-                return Err("usage: dataset-builder verify-context <input.json>".into());
-            };
+        Command::VerifyContext { input } => {
             let verbs = dataset::build_ground_truth();
-            let verified = verify_context_file_verbose(Path::new(input), &verbs)?;
+            let verified = verify_context_file_verbose(input, &verbs)?;
             println!("verified {} with-context questions", verified.len());
             Ok(())
         },
-        Some("export-ground-truth") => {
+        Command::ExportGroundTruth { out } => {
             let verbs = dataset::build_ground_truth();
             let exported = dataset::export_ground_truth(&verbs);
             let json = serde_json::to_string_pretty(&exported)
                 .map_err(|e| format!("failed to serialize ground truth: {e}"))?;
-            if let Some(out_path) = args.get(1) {
+            if let Some(out_path) = out {
                 fs::write(out_path, json)
-                    .map_err(|e| format!("failed to write {out_path}: {e}"))?;
+                    .map_err(|e| format!("failed to write {}: {e}", out_path.display()))?;
             } else {
                 println!("{json}");
             }
             Ok(())
         },
-        Some("stats") => {
-            let db_path = resolve_db_path(args.get(1))?;
+        Command::Stats { db } => {
+            let db_path = resolve_db_path(&cli.paths, db.as_deref())?;
             let database = Database::open(&db_path)
                 .map_err(|e| format!("failed to open {}: {e}", db_path.display()))?;
             let counts = database
@@ -180,16 +219,41 @@ fn run(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         },
-        _ => {
-            println!(
-                "dataset-builder commands:\n  \
-                 populate-ground-truth [sqlite-path]\n  \
-                 import-context <input.json> [sqlite-path]\n  \
-                 verify-context <input.json>\n  \
-                 export-ground-truth [out.json]\n  \
-                 stats [sqlite-path]"
-            );
-            Ok(())
-        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_subcommands_and_flags() {
+        let cli = Cli::try_parse_from([
+            "dataset-builder",
+            "import-context",
+            "questions.json",
+            "--db",
+            "/tmp/test.sqlite3",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::ImportContext { input, db } => {
+                assert_eq!(input, PathBuf::from("questions.json"));
+                assert_eq!(db, Some(PathBuf::from("/tmp/test.sqlite3")));
+            },
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli2 = Cli::try_parse_from([
+            "dataset-builder",
+            "--data-dir",
+            "/var/lib/pl",
+            "populate-ground-truth",
+        ])
+        .unwrap();
+        assert_eq!(
+            resolve_db_path(&cli2.paths, None).unwrap(),
+            PathBuf::from("/var/lib/pl/practice-language.sqlite3")
+        );
     }
 }

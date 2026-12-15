@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use clap::Args;
 use thiserror::Error;
 
 const APP_DIR_NAME: &str = "practice-language";
@@ -19,6 +20,42 @@ pub struct AppPaths {
     pub config_file: PathBuf,
     pub data_dir: PathBuf,
     pub database_file: PathBuf,
+}
+
+/// Shared CLI flags and XDG environment bindings for locating configuration and
+/// persistent SQLite storage.
+#[derive(Debug, Clone, Args)]
+pub struct PathArgs {
+    /// Path to the TOML configuration file (defaults to XDG config path).
+    #[arg(long, value_name = "PATH")]
+    pub config: Option<PathBuf>,
+
+    /// Path to the persistent data directory (defaults to XDG data path).
+    #[arg(long, value_name = "DIR")]
+    pub data_dir: Option<PathBuf>,
+
+    #[arg(long, env = "XDG_CONFIG_HOME", hide = true)]
+    pub xdg_config_home: Option<String>,
+
+    #[arg(long, env = "XDG_DATA_HOME", hide = true)]
+    pub xdg_data_home: Option<String>,
+
+    #[arg(long, env = "HOME", hide = true)]
+    pub home: Option<String>,
+}
+
+impl PathArgs {
+    /// Resolves effective configuration, data directory, and SQLite database
+    /// paths from these parsed CLI arguments and XDG environment values.
+    pub fn resolve(&self) -> Result<AppPaths, PathError> {
+        resolve_paths(
+            self.config.as_deref(),
+            self.data_dir.as_deref(),
+            self.xdg_config_home.as_deref(),
+            self.xdg_data_home.as_deref(),
+            self.home.as_deref(),
+        )
+    }
 }
 
 /// Pure-function XDG path resolver following the XDG Base Directory specification:
@@ -58,23 +95,6 @@ pub fn resolve_paths(
         data_dir,
         database_file,
     })
-}
-
-/// Resolves runtime paths using the current process environment.
-pub fn resolve_from_env(
-    config_override: Option<&Path>,
-    data_dir_override: Option<&Path>,
-) -> Result<AppPaths, PathError> {
-    let xdg_config = std::env::var("XDG_CONFIG_HOME").ok();
-    let xdg_data = std::env::var("XDG_DATA_HOME").ok();
-    let home = std::env::var("HOME").ok();
-    resolve_paths(
-        config_override,
-        data_dir_override,
-        xdg_config.as_deref(),
-        xdg_data.as_deref(),
-        home.as_deref(),
-    )
 }
 
 fn resolve_xdg_base(

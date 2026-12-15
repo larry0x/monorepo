@@ -17,6 +17,7 @@ name = "dataset-builder"
 path = "src/bin/dataset_builder.rs"
 
 [dependencies]
+clap                  = { workspace = true, features = ["derive", "env", "error-context", "help", "std", "suggestions", "usage"] }
 rusqlite              = { workspace = true, features = ["bundled"] }
 sea-query             = { workspace = true, features = ["backend-sqlite"] }
 serde                 = { workspace = true, features = ["derive", "std"] }
