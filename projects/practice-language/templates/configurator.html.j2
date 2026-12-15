@@ -10,7 +10,7 @@
 <body>
   <main>
     <header class="site-header">
-      <h1><a href="/">practice-language</a></h1>
+      <h1 id="page-breadcrumb"><a href="/">practice-language</a> &gt; Conjugations</h1>
     </header>
 
     <section id="view-config" aria-label="Quiz configurator">
@@ -149,7 +149,6 @@
           <span id="quiz-progress-text">Question 1 / 20</span>
           <span id="quiz-score-text">0 ✓ · 0 ✗</span>
           <span id="quiz-seed-text"></span>
-          <button type="button" class="link" id="quiz-quit-btn">← Quit</button>
         </div>
         <div id="quiz-progress-track" class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Quiz progress">
           <div id="quiz-progress-fill" class="progress-fill"></div>
@@ -167,7 +166,7 @@
         <div id="accent-keypad" class="accent-keypad" aria-label="Accented characters"></div>
         <div id="quiz-feedback" class="feedback-box" aria-live="polite" hidden>
           <p id="quiz-feedback-status" class="feedback-status"></p>
-          <p id="quiz-feedback-detail" class="feedback-detail"></p>
+          <p id="quiz-feedback-detail" class="feedback-detail" hidden></p>
         </div>
         <div id="quiz-error" class="error-box" role="alert" hidden></div>
       </form>

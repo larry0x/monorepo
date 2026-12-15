@@ -147,12 +147,34 @@
     return "Given the infinitive, tense and mood, subject pronoun, and grammatical person and number, write the conjugated verb.";
   }
 
+  /**
+   * Returns the ordered header breadcrumb segments for the current view.
+   */
+  function breadcrumbSegments(viewName) {
+    if (viewName === "quiz" || viewName === "summary") {
+      return [
+        { text: "practice-language", href: "/" },
+        {
+          text: "Conjugations",
+          href: "/conjugations",
+          action: "return-config",
+        },
+        { text: "Quiz", href: null },
+      ];
+    }
+    return [
+      { text: "practice-language", href: "/" },
+      { text: "Conjugations", href: null },
+    ];
+  }
+
   const api = {
     syncCefrLocking,
     insertTextAtCursor,
     computeTotalMatching,
     createQuizController,
     modeDescription,
+    breadcrumbSegments,
   };
 
   if (typeof globalThis !== "undefined") {
@@ -175,6 +197,7 @@
       return;
     }
 
+    const pageBreadcrumb = document.getElementById("page-breadcrumb");
     const viewConfig = document.getElementById("view-config");
     const viewQuiz = document.getElementById("view-quiz");
     const viewSummary = document.getElementById("view-summary");
@@ -205,7 +228,6 @@
     const quizFeedbackStatus = document.getElementById("quiz-feedback-status");
     const quizFeedbackDetail = document.getElementById("quiz-feedback-detail");
     const quizErrorBox = document.getElementById("quiz-error");
-    const quizQuitBtn = document.getElementById("quiz-quit-btn");
 
     const summaryScore = document.getElementById("summary-score");
     const summaryMeta = document.getElementById("summary-meta");
@@ -303,10 +325,49 @@
       setHidden(quizErrorBox, false);
     }
 
+    function renderBreadcrumb(viewName) {
+      if (!pageBreadcrumb) {
+        return;
+      }
+      pageBreadcrumb.textContent = "";
+      const segments = breadcrumbSegments(viewName);
+      segments.forEach((seg, idx) => {
+        if (idx > 0) {
+          pageBreadcrumb.appendChild(document.createTextNode(" > "));
+        }
+        if (seg.href) {
+          const link = document.createElement("a");
+          link.href = seg.href;
+          link.textContent = seg.text;
+          if (seg.action === "return-config") {
+            link.id = "breadcrumb-conjugations";
+            link.addEventListener("click", (event) => {
+              if (
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              ) {
+                return;
+              }
+              event.preventDefault();
+              cancelActiveQuiz();
+              showView("config");
+            });
+          }
+          pageBreadcrumb.appendChild(link);
+        } else {
+          pageBreadcrumb.appendChild(document.createTextNode(seg.text));
+        }
+      });
+    }
+
     function showView(name) {
       setHidden(viewConfig, name !== "config");
       setHidden(viewQuiz, name !== "quiz");
       setHidden(viewSummary, name !== "summary");
+      renderBreadcrumb(name);
     }
 
     function updateCefrUi() {
@@ -567,6 +628,8 @@
       quizAnswerInput.disabled = false;
       quizActionBtn.textContent = "Check →";
       setHidden(quizFeedbackBox, true);
+      quizFeedbackDetail.textContent = "";
+      setHidden(quizFeedbackDetail, true);
       showQuizError("");
       quizAnswerInput.focus();
     }
@@ -821,9 +884,13 @@
         quizFeedbackStatus.textContent = isCorrect
           ? `✓ Correct: ${result.expected_answer}`
           : `✗ Incorrect — expected: ${result.expected_answer}`;
-        quizFeedbackDetail.textContent = isCorrect
-          ? ""
-          : `Your answer: ${submitted.trim() || "(empty)"}`;
+        if (isCorrect) {
+          quizFeedbackDetail.textContent = "";
+          setHidden(quizFeedbackDetail, true);
+        } else {
+          quizFeedbackDetail.textContent = `Your answer: ${submitted.trim() || "(empty)"}`;
+          setHidden(quizFeedbackDetail, false);
+        }
         setHidden(quizFeedbackBox, false);
 
         quizAnswerInput.disabled = true;
@@ -864,7 +931,7 @@
           window.history &&
           typeof window.history.replaceState === "function"
         ) {
-          window.history.replaceState(null, "", `/${slug}`);
+          window.history.replaceState(null, "", `/conjugations/${slug}`);
         }
         refreshMatrix(false);
       });
@@ -955,11 +1022,6 @@
     });
 
     quizForm.addEventListener("submit", handleQuizSubmit);
-
-    quizQuitBtn.addEventListener("click", () => {
-      cancelActiveQuiz();
-      showView("config");
-    });
 
     summaryReplayBtn.addEventListener("click", () => {
       if (activeRequestOptions) {

@@ -101,6 +101,19 @@ input:focus-visible {
   outline-offset: 2px;
 }
 
+ol.exercise-list {
+  margin: 1rem 0;
+  padding-left: 1.5rem;
+}
+
+ol.exercise-list li a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.25rem 0.35rem;
+}
+
 .option-group {
   margin: 1rem 0;
   padding: 0.75rem 0.9rem;
