@@ -137,11 +137,22 @@
     };
   }
 
+  /**
+   * Returns the explanatory sentence for the selected quiz mode.
+   */
+  function modeDescription(mode) {
+    if (mode === "with_context") {
+      return "Given the infinitive and an incomplete sentence, infer the required tense, mood, person, and number from context, and write the conjugated verb.";
+    }
+    return "Given the infinitive, tense and mood, subject pronoun, and grammatical person and number, write the conjugated verb.";
+  }
+
   const api = {
     syncCefrLocking,
     insertTextAtCursor,
     computeTotalMatching,
     createQuizController,
+    modeDescription,
   };
 
   if (typeof globalThis !== "undefined") {
@@ -171,6 +182,7 @@
     const a1Checkbox = document.getElementById("cefr-a1");
     const a2Checkbox = document.getElementById("cefr-a2");
     const a1Label = document.getElementById("cefr-a1-label");
+    const modeDescriptionEl = document.getElementById("mode-description");
     const matrixBody = document.getElementById("matrix-body");
     const matrixTotal = document.getElementById("matrix-total");
     const configError = document.getElementById("config-error");
@@ -373,10 +385,9 @@
       updateMatchingSummary();
     }
 
-    function updateLanguageNavHighlight(slug) {
-      const links = document.querySelectorAll("nav.lang-nav a[data-lang-slug]");
-      for (const link of links) {
-        link.classList.toggle("is-current", link.dataset.langSlug === slug);
+    function updateModeDescription() {
+      if (modeDescriptionEl) {
+        modeDescriptionEl.textContent = modeDescription(getSelectedMode());
       }
     }
 
@@ -442,7 +453,6 @@
         if (savedCategorySelection === null) {
           snapshotCategorySelection();
         }
-        updateLanguageNavHighlight(slug);
         matrixLoadedKey = targetKey;
         matrixState = "ready";
         syncStartAvailability();
@@ -532,7 +542,8 @@
         sentenceP.appendChild(document.createTextNode(q.sentence_before || ""));
         const blank = document.createElement("span");
         blank.className = "blank-slot";
-        blank.textContent = "_______";
+        blank.setAttribute("aria-label", "blank");
+        blank.textContent = "\u00a0";
         sentenceP.appendChild(blank);
         sentenceP.appendChild(document.createTextNode(q.sentence_after || ""));
         quizPromptContainer.appendChild(sentenceP);
@@ -861,6 +872,7 @@
 
     for (const modeRadio of configForm.querySelectorAll('input[name="mode"]')) {
       modeRadio.addEventListener("change", () => {
+        updateModeDescription();
         refreshMatrix(true);
       });
     }
@@ -969,8 +981,9 @@
       });
     }
 
-    // Initialize cumulative CEFR locking and matching count from SSR HTML.
+    // Initialize cumulative CEFR locking, mode text, and matching count from SSR HTML.
     updateCefrUi();
+    updateModeDescription();
     matrixLoadedKey = currentMatrixKey();
     snapshotCategorySelection();
     updateMatchingSummary();

@@ -48,12 +48,6 @@ header.site-header h1 {
   font-size: 1.25rem;
 }
 
-nav.lang-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
 h2 {
   margin: 1.25rem 0 0.5rem;
   font-size: 1.05rem;
@@ -63,13 +57,13 @@ p {
   margin: 0.5rem 0;
 }
 
-/* Blue shadowed links without underlines; visited links remain blue. */
+/* Blue links without underlines; no shadow at rest, small shadow on hover; visited links remain blue. */
 a,
 a:visited,
 button.link {
   color: #0000ee;
   text-decoration: none;
-  text-shadow: 0 0 2px rgba(0, 0, 238, 0.35);
+  text-shadow: none;
 }
 
 button.link {
@@ -96,28 +90,15 @@ a:visited:hover,
 a:visited:focus-visible,
 button.link:hover,
 button.link:focus-visible {
-  text-shadow: 0 0 8px rgba(0, 0, 238, 0.75);
+  text-shadow: 0 0 2px rgba(0, 0, 238, 0.35);
 }
 
 a:focus-visible,
 button.link:focus-visible,
 button.accent-key:focus-visible,
-input:focus-visible,
-summary:focus-visible {
+input:focus-visible {
   outline: 1px dotted #0000ee;
   outline-offset: 2px;
-}
-
-nav.lang-nav a {
-  display: inline-flex;
-  align-items: center;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0.25rem 0.35rem;
-}
-
-nav.lang-nav a.is-current {
-  font-weight: bold;
 }
 
 .option-group {
@@ -177,7 +158,7 @@ label.choice.is-locked {
 .matrix-toolbar-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: 1.5rem;
 }
 
 .table-scroll {
@@ -214,7 +195,9 @@ table.matrix-table td {
 }
 
 table.matrix-table thead th button.link {
+  display: flex;
   width: 100%;
+  align-items: center;
   justify-content: center;
   text-align: center;
 }
@@ -252,22 +235,7 @@ label.matrix-cell.is-empty {
   font-size: 0.8rem;
 }
 
-details.advanced-options {
-  margin: 1rem 0;
-  padding: 0.75rem 0.9rem;
-  border: 1px solid #000000;
-}
-
-details.advanced-options summary {
-  cursor: pointer;
-  font-weight: bold;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-}
-
 .advanced-body {
-  margin-top: 0.5rem;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -369,10 +337,9 @@ button.link.action {
 
 .blank-slot {
   display: inline-block;
-  min-width: 5ch;
+  min-width: 7ch;
   border-bottom: 2px solid #000000;
-  padding: 0 0.25rem;
-  font-weight: bold;
+  vertical-align: baseline;
 }
 
 .quiz-input-section {
@@ -406,13 +373,13 @@ button.accent-key {
   border: 1px solid #000000;
   background-color: #ffffee;
   color: #0000ee;
-  text-shadow: 0 0 2px rgba(0, 0, 238, 0.35);
+  text-shadow: none;
   cursor: pointer;
 }
 
 button.accent-key:hover,
 button.accent-key:focus-visible {
-  text-shadow: 0 0 8px rgba(0, 0, 238, 0.75);
+  text-shadow: 0 0 2px rgba(0, 0, 238, 0.35);
 }
 
 .feedback-box {
@@ -453,13 +420,6 @@ button.accent-key:focus-visible {
   white-space: nowrap;
 }
 
-footer.site-footer {
-  margin-top: 2rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid #000000;
-  font-size: 0.9rem;
-}
-
 button.link.action[hidden],
 button.link[hidden],
 [hidden] {
@@ -476,8 +436,7 @@ button.link[hidden],
     padding: 1rem 0.75rem;
   }
 
-  .option-group,
-  details.advanced-options {
+  .option-group {
     padding: 0.65rem;
   }
 }

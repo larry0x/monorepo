@@ -1014,7 +1014,13 @@ mod tests {
                 "unexpected {forbidden_tense} on {uri}"
             );
             assert!(html.contains(&format!("lang=\"{expected_bcp47}\"")));
-            assert!(html.contains("<details class=\"advanced-options\">"));
+            assert!(html.contains("🇵🇹 português"));
+            assert!(html.contains("🇪🇸 español"));
+            assert!(html.contains("id=\"mode-description\""));
+            assert!(html.contains("<legend>6. Advanced options</legend>"));
+            assert!(!html.contains("<nav class=\"lang-nav\""));
+            assert!(!html.contains("<details"));
+            assert!(!html.contains("<footer"));
             assert!(html.contains("id=\"cefr-a1\""));
             assert!(html.contains("id=\"cefr-a2\""));
             assert!(html.contains("id=\"view-quiz\""));

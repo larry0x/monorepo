@@ -63,10 +63,10 @@ This is a living document tracking the implementation roadmap, per-phase accepta
 
 ### Phase 4 — Minimal Text-Only UI, Blue Shadowed Links, Quiz UX, and Mobile Responsiveness (`PR 4`)
 
-- **Status:** Done
+- **Status:** Done (PR #25)
 - **Deliverables:**
-  - `askama` HTML (Hypertext Markup Language) templates and embedded CSS (Cascading Style Sheets) implementing Section 4 of [README.md](./README.md) (cream `#ffffee` background, `#000000` monospace text, blue shadowed links and `button.link` controls without underlines, visited links remaining blue, zero animations).
-  - Configurator screens (`/`, `/pt-pt`, `/es-es`) with dynamic language-specific conjugation matrix tables, cumulative CEFR checkbox locking (`A2` auto-checks and disables `A1`), session length presets (`20`, `50`, `100`), and collapsible "Advanced options" (`<details>`) holding ignore accents and random seed.
+  - `askama` HTML (Hypertext Markup Language) templates and embedded CSS (Cascading Style Sheets) implementing Section 4 of [README.md](./README.md) (cream `#ffffee` background, `#000000` monospace text, blue links and `button.link` controls without underlines and with subtle hover shadow, visited links remaining blue, zero animations).
+  - Configurator screens (`/`, `/pt-pt`, `/es-es`) with dynamic language-specific conjugation matrix tables, cumulative CEFR checkbox locking (`A2` auto-checks and disables `A1`), session length presets (`20`, `50`, `100`), and an "Advanced options" box holding ignore accents and random seed.
   - Duolingo-style quiz UX (User Experience): top progress indicator, centered question (pronoun and grammatical label in without-context mode; blanked sentence and infinitive in with-context mode), bottom keyboard text input with language-specific accented-character buttons preserving mobile focus, per-question feedback, and final review table.
   - Responsive phone and tablet layout with touch targets of at least 44 by 44 pixels.
 - **Acceptance criteria:**
@@ -81,7 +81,7 @@ This is a living document tracking the implementation roadmap, per-phase accepta
 - **Status:** Pending
 - **Deliverables:**
   - Database migration adding `question_stats` and `global_stats`.
-  - Option 9 ("Share anonymous usage data", defaulted to checked) inside the "Advanced options" collapsible.
+  - Option 9 ("Share anonymous usage data", defaulted to checked) inside the "Advanced options" box.
   - Single-transaction aggregate increments on completed sessions when Option 9 is checked, persisting zero IP (Internet Protocol) addresses, user agents, cookies, or per-answer timestamps.
   - Public `/stats` page (and highlights on `/`) displaying total sessions completed and total conjugations answered (correctly and incorrectly), broken down by language, tense-mood, and verb category (with no unique-user counter).
 - **Acceptance criteria:**

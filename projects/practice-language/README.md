@@ -116,7 +116,7 @@ The configurator presents the following options before the **Start quiz** action
 4. **CEFR vocabulary level:** Cumulative ceiling (`A1`, `A2`, with `B1`, `B2` planned). Selecting `A2` automatically checks and disables `A1` so `A1` cannot be unchecked unless `A2` is unchecked first. Both the target verb and every non-target word in with-context sentences stay within the chosen CEFR ceiling.
 5. **Session length:** Preset choices of **20**, **50**, or **100** questions. If fewer active questions match Options 1 through 4 than the requested session length, the backend refuses to start the quiz and returns a clear error message.
 6. **Input method:** Keyboard typing only.
-7. **Advanced options (collapsed inside `<details>`):**
+7. **Advanced options:**
    - **Ignore accents:** Toggle accepting unaccented characters as equivalent to accented characters (for example, accepting _falamos_ when the strict answer is _falámos_).
    - **Random seed:** Optional integer or string seed used to select the question sequence deterministically from the matching pool. Leaving the input empty causes the backend to generate a random seed.
    - **Share anonymous usage data:** Checkbox defaulted to checked.
@@ -140,7 +140,7 @@ The application adopts a minimal, text-only 1990s web aesthetic:
 
 - **Typography and color:** `background-color: #ffffee`, `color: #000000`, `font-family: monospace`, `font-size: 1rem` on `body` (explicit `1rem` avoids browser shrinkage of default monospace sizes), `font: inherit` on form controls.
 - **Layout:** Centered `<main>` column (`max-width: 760px`), `scrollbar-gutter: stable` on `html`, plain semantic HTML tables, `1px solid #000000` borders where grouping is needed, zero animations, zero transitions, and Unicode symbols only (zero SVG UI icons or icon fonts).
-- **Links (`<a>`) and action controls (`button.link`):** Blue text (`#0000ee`), zero underline (`text-decoration: none`), subtle blue `text-shadow` at rest, stronger `text-shadow` on `:hover` and `:focus-visible`. Visited links (`a:visited`) remain blue with the identical shadow. Buttons acting as text controls (`button.link`) share the exact same styling as `<a>`.
+- **Links (`<a>`) and action controls (`button.link`):** Blue text (`#0000ee`), zero underline (`text-decoration: none`), no `text-shadow` at rest, and a subtle blue `text-shadow` on `:hover` and `:focus-visible`. Visited links (`a:visited`) remain blue with the identical hover shadow. Buttons acting as text controls (`button.link`) share the exact same styling as `<a>`.
 - **Mobile and tablet ergonomics:** Responsive `<meta name="viewport" content="width=device-width, initial-scale=1">` and interactive touch targets (checkboxes, accented-character buttons, submit controls) of at least 44 by 44 pixels on touch devices.
 
 ## 5. Datasets and Offline Build Pipelines
