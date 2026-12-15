@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex};
 
+use askama::Template;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
@@ -20,6 +21,7 @@ use crate::prng;
 use crate::quiz::{
     self, GradedAnswer, QuestionRecord, QuizError, QuizOptions, SessionSummary, SubmittedAnswer,
 };
+use crate::views::ConfiguratorTemplate;
 
 /// Shared application state for the monolith Axum HTTP server.
 #[derive(Clone)]
@@ -72,7 +74,9 @@ impl AppState {
 /// and strictly read-only unauthenticated quiz lifecycle routes.
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route("/", get(index_stub))
+        .route("/", get(index_page))
+        .route("/pt-pt", get(portuguese_page))
+        .route("/es-es", get(spanish_page))
         .route("/healthz", get(healthz))
         .route("/assets/{*path}", get(serve_asset))
         .route("/api/languages/{slug}", get(language_metadata))
@@ -175,16 +179,33 @@ impl IntoResponse for ApiError {
     }
 }
 
-async fn index_stub() -> Html<&'static str> {
-    Html(
-        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>practice-language</title>\
-         <link rel=\"stylesheet\" href=\"/assets/style.css\">\
-         </head><body><main><h1>practice-language</h1>\
-         <p>API server running. Full text-only UI is wired in Phase 4.</p>\
-         </main></body></html>",
-    )
+async fn index_page(State(state): State<AppState>) -> Result<Html<String>, ApiError> {
+    render_configurator_page(&state, Language::PortuguesePt).await
+}
+
+async fn portuguese_page(State(state): State<AppState>) -> Result<Html<String>, ApiError> {
+    render_configurator_page(&state, Language::PortuguesePt).await
+}
+
+async fn spanish_page(State(state): State<AppState>) -> Result<Html<String>, ApiError> {
+    render_configurator_page(&state, Language::SpanishEs).await
+}
+
+async fn render_configurator_page(
+    state: &AppState,
+    language: Language,
+) -> Result<Html<String>, ApiError> {
+    let availability = state
+        .with_db(move |db| {
+            db.count_matrix_availability(language, QuestionMode::WithoutContext, CefrLevel::A1)
+                .map_err(|e| ApiError::internal(format!("failed to query availability: {e}")))
+        })
+        .await?;
+    let template = ConfiguratorTemplate::build(language, &availability);
+    let html = template
+        .render()
+        .map_err(|e| ApiError::internal(format!("failed to render template: {e}")))?;
+    Ok(Html(html))
 }
 
 #[derive(Debug, Serialize)]
@@ -934,5 +955,177 @@ mod tests {
         assert_eq!(mismatch.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let mismatch_body = json_body(mismatch).await;
         assert_eq!(mismatch_body["code"], "invalid_options");
+    }
+
+    #[tokio::test]
+    async fn ssr_configurator_pages_render_native_matrices_with_zero_cookies_and_zero_third_party_urls()
+     {
+        let (app, state) = seeded_app();
+        let initial_changes = state.db_total_changes();
+
+        for (uri, expected_tense, forbidden_tense, expected_bcp47) in [
+            ("/", "Presente do indicativo", "Estar + gerundio", "pt-PT"),
+            (
+                "/pt-pt",
+                "Pretérito perfeito simples",
+                "Pretérito indefinido",
+                "pt-PT",
+            ),
+            (
+                "/es-es",
+                "Estar + gerundio",
+                "Presente do indicativo",
+                "es-ES",
+            ),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "GET {uri}");
+            assert!(res.headers().get(header::SET_COOKIE).is_none());
+            assert_eq!(
+                res.headers().get(header::CONTENT_TYPE).unwrap(),
+                "text/html; charset=utf-8"
+            );
+
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            let html = String::from_utf8(bytes.to_vec()).unwrap();
+
+            assert_eq!(html.matches("<h1>").count(), 1, "exactly one <h1> on {uri}");
+            assert!(html.contains(
+                "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            ));
+            assert!(html.contains("href=\"/assets/style.css\""));
+            assert!(html.contains("src=\"/assets/app.js\""));
+            assert!(!html.contains("http://"), "no third-party http:// on {uri}");
+            assert!(
+                !html.contains("https://"),
+                "no third-party https:// on {uri}"
+            );
+            assert!(!html.contains("<svg"), "no SVG UI icons on {uri}");
+            assert!(
+                html.contains(expected_tense),
+                "expected {expected_tense} on {uri}"
+            );
+            assert!(
+                !html.contains(forbidden_tense),
+                "unexpected {forbidden_tense} on {uri}"
+            );
+            assert!(html.contains(&format!("lang=\"{expected_bcp47}\"")));
+            assert!(html.contains("<details class=\"advanced-options\">"));
+            assert!(html.contains("id=\"cefr-a1\""));
+            assert!(html.contains("id=\"cefr-a2\""));
+            assert!(html.contains("id=\"view-quiz\""));
+            assert!(html.contains("id=\"view-summary\""));
+            assert!(html.contains("id=\"accent-keypad\""));
+        }
+
+        // Verify app.js asset serving and privacy/styling invariants on CSS and JS.
+        let js_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/app.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(js_res.status(), StatusCode::OK);
+        assert!(js_res.headers().get(header::SET_COOKIE).is_none());
+        assert_eq!(
+            js_res.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-cache"
+        );
+        let js_etag = js_res
+            .headers()
+            .get(header::ETAG)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let js_body = String::from_utf8(
+            js_res
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(!js_body.contains("document.cookie"));
+        assert!(!js_body.contains("localStorage"));
+        assert!(!js_body.contains("sessionStorage"));
+        assert!(!js_body.contains("innerHTML"));
+
+        let js_304 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/app.js")
+                    .header(header::IF_NONE_MATCH, &js_etag)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(js_304.status(), StatusCode::NOT_MODIFIED);
+
+        let css_res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/style.css")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let css_body = String::from_utf8(
+            css_res
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(css_body.contains("#ffffee"));
+        assert!(css_body.contains("#000000"));
+        assert!(css_body.contains("#0000ee"));
+        assert!(css_body.contains("a:visited"));
+        assert!(css_body.contains("button.link"));
+        assert!(css_body.contains("text-shadow"));
+        assert!(css_body.contains("44px"));
+        assert!(!css_body.contains("transition:"));
+        assert!(!css_body.contains("animation:"));
+
+        assert_eq!(state.db_total_changes(), initial_changes);
+    }
+
+    #[test]
+    fn vanilla_js_behavior_suite_passes() {
+        use std::path::Path;
+        use std::process::Command;
+
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let app_js = manifest_dir.join("assets/app.js");
+        let test_js = manifest_dir.join("assets/app_test.js");
+
+        let output = Command::new("qjs")
+            .arg("-I")
+            .arg(&app_js)
+            .arg(&test_js)
+            .output()
+            .expect("failed to invoke `qjs` (QuickJS is provided by `nix develop`)");
+        assert!(
+            output.status.success(),
+            "JS behavior tests failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
     }
 }

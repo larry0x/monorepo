@@ -51,7 +51,7 @@ This is a living document tracking the implementation roadmap, per-phase accepta
 
 ### Phase 3 — Deterministic Quiz Engine and HTTP Server (`PR 3`)
 
-- **Status:** Done
+- **Status:** Done (PR #24)
 - **Deliverables:**
   - Pure-function quiz generator using a self-contained deterministic PRNG (Pseudorandom Number Generator) (`SplitMix64` / `Xoshiro256++`): filters `questions` by Options 1 through 4 (cumulative CEFR ceiling and slot-level category selection), refuses to start with a clear error when fewer matching questions exist than the requested session length (`20`, `50`, `100`), and draws a duplicate-free sequence determined solely by `(options, seed)`.
   - Pure-function session grader computing per-question results and summary scores.
@@ -63,7 +63,7 @@ This is a living document tracking the implementation roadmap, per-phase accepta
 
 ### Phase 4 — Minimal Text-Only UI, Blue Shadowed Links, Quiz UX, and Mobile Responsiveness (`PR 4`)
 
-- **Status:** Pending
+- **Status:** Done
 - **Deliverables:**
   - `askama` HTML (Hypertext Markup Language) templates and embedded CSS (Cascading Style Sheets) implementing Section 4 of [README.md](./README.md) (cream `#ffffee` background, `#000000` monospace text, blue shadowed links and `button.link` controls without underlines, visited links remaining blue, zero animations).
   - Configurator screens (`/`, `/pt-pt`, `/es-es`) with dynamic language-specific conjugation matrix tables, cumulative CEFR checkbox locking (`A2` auto-checks and disables `A1`), session length presets (`20`, `50`, `100`), and collapsible "Advanced options" (`<details>`) holding ignore accents and random seed.

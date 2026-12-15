@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page_title }}</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="site-header">
+      <h1><a href="/">practice-language</a></h1>
+      <nav class="lang-nav" aria-label="Languages">
+        <a href="/pt-pt" lang="pt-PT" data-lang-slug="pt-pt"{% if is_pt %} class="is-current"{% endif %}>Português europeu</a>
+        <a href="/es-es" lang="es-ES" data-lang-slug="es-es"{% if is_es %} class="is-current"{% endif %}>Español de España</a>
+      </nav>
+    </header>
+
+    <section id="view-config" aria-label="Quiz configurator">
+      <p>Focused verb conjugation practice via keyboard typing.</p>
+
+      <form id="config-form" novalidate>
+        <fieldset class="option-group">
+          <legend>1. Language</legend>
+          <div class="choice-row">
+            <label class="choice">
+              <input type="radio" name="language" value="portuguese-pt"{% if is_pt %} checked{% endif %}>
+              <span lang="pt-PT">Português europeu (pt-PT)</span>
+            </label>
+            <label class="choice">
+              <input type="radio" name="language" value="spanish-es"{% if is_es %} checked{% endif %}>
+              <span lang="es-ES">Español de España (es-ES)</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="option-group">
+          <legend>2. Mode</legend>
+          <div class="choice-row">
+            <label class="choice">
+              <input type="radio" name="mode" value="without_context" checked>
+              <span>Without context</span>
+            </label>
+            <label class="choice">
+              <input type="radio" name="mode" value="with_context">
+              <span>With context</span>
+            </label>
+          </div>
+          <p class="option-note">Without context prompts with infinitive, tense, pronoun, and grammatical label; with context prompts with a blanked sentence.</p>
+        </fieldset>
+
+        <fieldset class="option-group">
+          <legend>3. Conjugations to include</legend>
+          <div class="matrix-toolbar">
+            <div class="matrix-toolbar-actions">
+              <button type="button" class="link" id="matrix-select-all">Select all</button>
+              <button type="button" class="link" id="matrix-select-none">Clear all</button>
+            </div>
+            <span id="matrix-total">Matching questions: {{ total_matching }}</span>
+          </div>
+          <div class="table-scroll">
+            <table class="plain-table matrix-table">
+              <thead>
+                <tr>
+                  <th scope="col">Tense / mood</th>
+                  {% for cat in categories %}
+                  <th scope="col">
+                    <button type="button" class="link" data-toggle-col="{{ cat.api_key }}">{{ cat.label }}</button>
+                  </th>
+                  {% endfor %}
+                </tr>
+              </thead>
+              <tbody id="matrix-body">
+                {% for row in tense_rows %}
+                <tr>
+                  <th scope="row">
+                    <button type="button" class="link" lang="{{ selected_language_bcp47 }}" data-toggle-row="{{ row.tense_api_key }}">{{ row.native_name }}</button>
+                  </th>
+                  {% for cell in row.cells %}
+                  <td>
+                    <label class="matrix-cell{% if cell.available == 0 %} is-empty{% endif %}">
+                      <input type="checkbox" data-tense="{{ row.tense_api_key }}" data-category="{{ cell.category_api_key }}" data-count="{{ cell.available }}"{% if cell.available > 0 %} checked{% else %} disabled{% endif %}>
+                      <span class="cell-count">{% if cell.available == 0 %}—{% else %}({{ cell.available }}){% endif %}</span>
+                    </label>
+                  </td>
+                  {% endfor %}
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <p class="option-note">Click any tense row or verb-category column heading to toggle that row or column.</p>
+        </fieldset>
+
+        <fieldset class="option-group">
+          <legend>4. Vocabulary level (CEFR)</legend>
+          <div class="choice-row">
+            <label class="choice" id="cefr-a1-label">
+              <input type="checkbox" id="cefr-a1" value="A1" checked>
+              <span>A1</span>
+            </label>
+            <label class="choice" id="cefr-a2-label">
+              <input type="checkbox" id="cefr-a2" value="A2">
+              <span>A2</span>
+            </label>
+          </div>
+          <p class="option-note">Levels are cumulative: selecting A2 automatically includes and locks A1.</p>
+        </fieldset>
+
+        <fieldset class="option-group">
+          <legend>5. Number of questions</legend>
+          <div class="choice-row">
+            <label class="choice">
+              <input type="radio" name="length" value="20" checked>
+              <span>20</span>
+            </label>
+            <label class="choice">
+              <input type="radio" name="length" value="50">
+              <span>50</span>
+            </label>
+            <label class="choice">
+              <input type="radio" name="length" value="100">
+              <span>100</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <details class="advanced-options">
+          <summary>Advanced options</summary>
+          <div class="advanced-body">
+            <label class="choice">
+              <input type="checkbox" id="opt-ignore-accents">
+              <span>Ignore accents (for example, accept falamos for falámos)</span>
+            </label>
+            <div class="seed-field">
+              <label for="opt-seed">Random seed (optional; leave empty for random)</label>
+              <input type="text" id="opt-seed" class="text-input" autocomplete="off" spellcheck="false" placeholder="Leave empty for random">
+            </div>
+          </div>
+        </details>
+
+        <div id="config-error" class="error-box" role="alert" hidden></div>
+
+        <div class="action-bar">
+          <button type="submit" class="link action" id="start-quiz-btn">Start quiz →</button>
+          <button type="button" class="link action" id="matrix-retry-btn" hidden>Retry loading categories</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="view-quiz" aria-label="Active quiz" hidden>
+      <div class="quiz-top">
+        <div class="quiz-meta-row">
+          <span id="quiz-progress-text">Question 1 / 20</span>
+          <span id="quiz-score-text">0 ✓ · 0 ✗</span>
+          <span id="quiz-seed-text"></span>
+          <button type="button" class="link" id="quiz-quit-btn">← Quit</button>
+        </div>
+        <div id="quiz-progress-track" class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Quiz progress">
+          <div id="quiz-progress-fill" class="progress-fill"></div>
+        </div>
+      </div>
+
+      <div id="quiz-prompt" class="quiz-prompt" aria-live="polite"></div>
+
+      <form id="quiz-form" class="quiz-input-section" novalidate>
+        <label for="quiz-answer">Your conjugation:</label>
+        <div class="answer-row">
+          <input type="text" id="quiz-answer" class="text-input" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done">
+          <button type="submit" class="link action" id="quiz-action-btn">Check →</button>
+        </div>
+        <div id="accent-keypad" class="accent-keypad" aria-label="Accented characters"></div>
+        <div id="quiz-feedback" class="feedback-box" aria-live="polite" hidden>
+          <p id="quiz-feedback-status" class="feedback-status"></p>
+          <p id="quiz-feedback-detail" class="feedback-detail"></p>
+        </div>
+        <div id="quiz-error" class="error-box" role="alert" hidden></div>
+      </form>
+    </section>
+
+    <section id="view-summary" aria-label="Quiz summary" hidden>
+      <div class="summary-header">
+        <p id="summary-score" class="summary-score"></p>
+        <p id="summary-meta" class="summary-meta"></p>
+        <div class="action-bar">
+          <button type="button" class="link action" id="summary-replay-btn">Practice same seed again →</button>
+          <button type="button" class="link action" id="summary-new-btn">← Configure new quiz</button>
+        </div>
+      </div>
+
+      <div class="table-scroll">
+        <table class="plain-table">
+          <thead>
+            <tr>
+              <th scope="col">#</th>
+              <th scope="col">Prompt</th>
+              <th scope="col">Your answer</th>
+              <th scope="col">Expected</th>
+              <th scope="col">Result</th>
+            </tr>
+          </thead>
+          <tbody id="summary-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="site-footer">
+      <p>Zero cookies · zero tracking · Apache-2.0</p>
+    </footer>
+  </main>
+</body>
+</html>

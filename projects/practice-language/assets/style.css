@@ -1,15 +1,483 @@
-/* Base stylesheet placeholder; full Phase 4 visual styling is authored in Phase 4. */
 html {
   scrollbar-gutter: stable;
+  box-sizing: border-box;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: inherit;
 }
 
 body {
-  margin: 0 auto;
-  padding: 1rem;
-  max-width: 760px;
+  margin: 0;
+  padding: 1.5rem 1rem 3rem;
   background-color: #ffffee;
   color: #000000;
   font-family: monospace;
   font-size: 1rem;
   line-height: 1.5;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+main {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+header.site-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding-bottom: 0.75rem;
+  margin-bottom: 1.25rem;
+  border-bottom: 1px solid #000000;
+}
+
+header.site-header h1 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+nav.lang-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+h2 {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+p {
+  margin: 0.5rem 0;
+}
+
+/* Blue shadowed links without underlines; visited links remain blue. */
+a,
+a:visited,
+button.link {
+  color: #0000ee;
+  text-decoration: none;
+  text-shadow: 0 0 2px rgba(0, 0, 238, 0.35);
+}
+
+button.link {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.25rem 0.35rem;
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+}
+
+button.link:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  text-shadow: none;
+}
+
+a:hover,
+a:focus-visible,
+a:visited:hover,
+a:visited:focus-visible,
+button.link:hover,
+button.link:focus-visible {
+  text-shadow: 0 0 8px rgba(0, 0, 238, 0.75);
+}
+
+a:focus-visible,
+button.link:focus-visible,
+button.accent-key:focus-visible,
+input:focus-visible,
+summary:focus-visible {
+  outline: 1px dotted #0000ee;
+  outline-offset: 2px;
+}
+
+nav.lang-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.25rem 0.35rem;
+}
+
+nav.lang-nav a.is-current {
+  font-weight: bold;
+}
+
+.option-group {
+  margin: 1rem 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid #000000;
+}
+
+.option-group legend {
+  padding: 0 0.35rem;
+  font-weight: bold;
+}
+
+.choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+}
+
+label.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0.25rem 0.35rem;
+  cursor: pointer;
+}
+
+label.choice input[type="radio"],
+label.choice input[type="checkbox"] {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+}
+
+label.choice.is-locked {
+  color: #555555;
+  cursor: not-allowed;
+}
+
+.option-note {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+  color: #333333;
+}
+
+.matrix-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.matrix-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.table-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+table.plain-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.5rem 0;
+}
+
+table.plain-table th,
+table.plain-table td {
+  border: 1px solid #000000;
+  padding: 0.35rem 0.45rem;
+  vertical-align: middle;
+}
+
+table.plain-table thead th {
+  text-align: center;
+  font-weight: bold;
+}
+
+table.plain-table tbody th {
+  text-align: left;
+  font-weight: normal;
+}
+
+table.matrix-table td {
+  padding: 0;
+  text-align: center;
+}
+
+table.matrix-table thead th button.link {
+  width: 100%;
+  justify-content: center;
+  text-align: center;
+}
+
+table.matrix-table tbody th button.link {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+label.matrix-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.25rem;
+  cursor: pointer;
+}
+
+label.matrix-cell input[type="checkbox"] {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+}
+
+label.matrix-cell.is-empty {
+  color: #666666;
+  cursor: not-allowed;
+}
+
+.cell-count {
+  font-size: 0.8rem;
+}
+
+details.advanced-options {
+  margin: 1rem 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid #000000;
+}
+
+details.advanced-options summary {
+  cursor: pointer;
+  font-weight: bold;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+
+.advanced-body {
+  margin-top: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.seed-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+input.text-input {
+  width: 100%;
+  max-width: 24rem;
+  min-height: 44px;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid #000000;
+  background-color: #ffffee;
+}
+
+.action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+button.link.action {
+  justify-content: center;
+  padding: 0.4rem 0.5rem;
+  font-weight: bold;
+}
+
+.error-box {
+  margin: 0.75rem 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid #000000;
+  font-weight: bold;
+}
+
+/* Quiz screen: top progress bar, centered question, bottom input + accent keypad */
+.quiz-top {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid #000000;
+}
+
+.quiz-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.progress-track {
+  width: 100%;
+  height: 0.75rem;
+  border: 1px solid #000000;
+  background-color: #ffffee;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background-color: #000000;
+}
+
+.quiz-prompt {
+  margin: 2rem 0;
+  padding: 1.5rem 1rem;
+  border: 1px solid #000000;
+  text-align: center;
+}
+
+.prompt-infinitive {
+  margin: 0 0 0.75rem;
+  font-size: 1.5rem;
+  font-weight: bold;
+}
+
+.prompt-tense {
+  margin: 0.25rem 0;
+  font-size: 1.05rem;
+}
+
+.prompt-person {
+  margin: 0.25rem 0;
+}
+
+.prompt-sentence {
+  margin: 0.75rem 0 0;
+  font-size: 1.15rem;
+  line-height: 1.7;
+}
+
+.blank-slot {
+  display: inline-block;
+  min-width: 5ch;
+  border-bottom: 2px solid #000000;
+  padding: 0 0.25rem;
+  font-weight: bold;
+}
+
+.quiz-input-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.answer-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: stretch;
+}
+
+.answer-row input.text-input {
+  flex: 1 1 14rem;
+  max-width: none;
+}
+
+.accent-keypad {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+button.accent-key {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid #000000;
+  background-color: #ffffee;
+  color: #0000ee;
+  text-shadow: 0 0 2px rgba(0, 0, 238, 0.35);
+  cursor: pointer;
+}
+
+button.accent-key:hover,
+button.accent-key:focus-visible {
+  text-shadow: 0 0 8px rgba(0, 0, 238, 0.75);
+}
+
+.feedback-box {
+  padding: 0.75rem;
+  border: 1px solid #000000;
+}
+
+.feedback-status {
+  margin: 0;
+  font-weight: bold;
+}
+
+.feedback-detail {
+  margin: 0.35rem 0 0;
+}
+
+/* End-of-session summary */
+.summary-header {
+  padding: 0.9rem;
+  border: 1px solid #000000;
+  margin-bottom: 1rem;
+}
+
+.summary-score {
+  margin: 0 0 0.35rem;
+  font-size: 1.35rem;
+  font-weight: bold;
+}
+
+.summary-meta {
+  margin: 0.2rem 0;
+  font-size: 0.9rem;
+}
+
+.result-cell {
+  text-align: center;
+  font-weight: bold;
+  white-space: nowrap;
+}
+
+footer.site-footer {
+  margin-top: 2rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid #000000;
+  font-size: 0.9rem;
+}
+
+button.link.action[hidden],
+button.link[hidden],
+[hidden] {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  body {
+    padding: 1rem 0.75rem 2.5rem;
+  }
+
+  .quiz-prompt {
+    margin: 1.25rem 0;
+    padding: 1rem 0.75rem;
+  }
+
+  .option-group,
+  details.advanced-options {
+    padding: 0.65rem;
+  }
 }

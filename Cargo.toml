@@ -3,6 +3,7 @@ resolver = "3"
 members  = ["projects/blobz", "projects/practice-language"]
 
 [workspace.dependencies]
+askama                = { version = "0.14", default-features = false }
 axum                  = { version = "0.8", default-features = false }
 blake3                = { version = "1", default-features = false }
 clap                  = { version = "4", default-features = false }
