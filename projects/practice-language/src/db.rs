@@ -61,11 +61,20 @@ impl Database {
 
     /// Idempotently seeds `verbs`, `conjugations`, and deterministic
     /// without-context `questions` inside a single transaction.
+    ///
+    /// Existing questions preserve their `active` status when still present in
+    /// `verbs`; previously seeded without-context questions omitted from
+    /// `verbs` are marked `active = 0` rather than deleted so historical
+    /// references remain intact.
     pub fn seed_ground_truth(
         &mut self,
         verbs: &[GeneratedVerb],
     ) -> Result<ReferenceCounts, DbError> {
         let tx = self.conn.transaction()?;
+        tx.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS _seeded_conjugations (id INTEGER PRIMARY KEY);
+             DELETE FROM temp._seeded_conjugations;",
+        )?;
 
         {
             let mut upsert_verb = tx.prepare(
@@ -93,6 +102,9 @@ impl Database {
                  ON CONFLICT(conjugation_id) WHERE mode = 0 DO UPDATE SET
                      cefr_level = excluded.cefr_level",
             )?;
+
+            let mut record_seen =
+                tx.prepare("INSERT OR IGNORE INTO temp._seeded_conjugations (id) VALUES (?1)")?;
 
             for verb in verbs {
                 let verb_id: i64 = upsert_verb.query_row(
@@ -124,9 +136,20 @@ impl Database {
                         |row| row.get(0),
                     )?;
                     upsert_question.execute(params![conj_id, verb.cefr_level.id()])?;
+                    record_seen.execute(params![conj_id])?;
                 }
             }
         }
+
+        tx.execute(
+            "UPDATE questions
+             SET active = 0
+             WHERE mode = 0
+               AND active = 1
+               AND conjugation_id NOT IN (SELECT id FROM temp._seeded_conjugations)",
+            [],
+        )?;
+        tx.execute_batch("DROP TABLE temp._seeded_conjugations;")?;
 
         tx.commit()?;
         self.reference_counts()
@@ -289,5 +312,47 @@ mod tests {
             )
             .unwrap();
         assert_eq!(active, 0);
+    }
+
+    #[test]
+    fn reseeding_retires_omitted_without_context_questions_and_keeps_rows() {
+        let mut falar = sample_pt_verb("falar");
+        let pagar = sample_pt_verb("pagar");
+        let total_slots = falar.conjugations.len() + pagar.conjugations.len();
+
+        let mut db = Database::open_in_memory().unwrap();
+        let initial = db.seed_ground_truth(&[falar.clone(), pagar]).unwrap();
+        assert_eq!(initial.without_context_questions, total_slots);
+
+        // Omit `pagar` completely and also remove one conjugation slot from `falar`.
+        falar.conjugations.pop().unwrap();
+        let remaining_slots = falar.conjugations.len();
+
+        let after = db.seed_ground_truth(&[falar]).unwrap();
+        assert_eq!(after.without_context_questions, remaining_slots);
+
+        // All historical question rows stay in place for foreign-key references.
+        let total_question_rows: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM questions WHERE mode = 0", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(usize::try_from(total_question_rows).unwrap(), total_slots);
+
+        let retired_rows: i64 = db
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM questions WHERE mode = 0 AND active = 0",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            usize::try_from(retired_rows).unwrap(),
+            total_slots - remaining_slots
+        );
+        assert!(db.foreign_key_check_ok().unwrap());
+        db.verify_domain_integrity().unwrap();
     }
 }
