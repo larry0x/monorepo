@@ -1366,7 +1366,13 @@ fn is_pp_modifier(token: &str) -> bool {
             | "primeira"
             | "primero"
             | "primera"
-            | "dois"
+    )
+}
+
+fn is_plural_cardinal(token: &str) -> bool {
+    matches!(
+        token,
+        "dois"
             | "duas"
             | "três"
             | "dos"
@@ -1383,7 +1389,23 @@ fn is_pp_modifier(token: &str) -> bool {
             | "nueve"
             | "dez"
             | "diez"
-            | "senhor"
+            | "onze"
+            | "once"
+            | "doze"
+            | "doce"
+    )
+}
+
+fn is_clock_hour(token: &str) -> bool {
+    matches!(token, "uma" | "una")
+        || is_plural_cardinal(token)
+        || (token.bytes().all(|b| b.is_ascii_digit()) && matches!(token.parse::<u8>(), Ok(1..=24)))
+}
+
+fn is_honorific_title(token: &str) -> bool {
+    matches!(
+        token,
+        "senhor"
             | "senhora"
             | "dona"
             | "doutor"
@@ -1397,11 +1419,245 @@ fn is_pp_modifier(token: &str) -> bool {
     )
 }
 
+fn is_determiner(token: &str) -> bool {
+    matches!(
+        token,
+        "o" | "a"
+            | "os"
+            | "as"
+            | "um"
+            | "uma"
+            | "uns"
+            | "umas"
+            | "el"
+            | "la"
+            | "los"
+            | "las"
+            | "un"
+            | "una"
+            | "unos"
+            | "unas"
+            | "meu"
+            | "minha"
+            | "meus"
+            | "minhas"
+            | "teu"
+            | "tua"
+            | "teus"
+            | "tuas"
+            | "seu"
+            | "sua"
+            | "seus"
+            | "suas"
+            | "nosso"
+            | "nossa"
+            | "nossos"
+            | "nossas"
+            | "mi"
+            | "mis"
+            | "tu"
+            | "tus"
+            | "su"
+            | "sus"
+            | "nuestro"
+            | "nuestra"
+            | "nuestros"
+            | "nuestras"
+            | "este"
+            | "esta"
+            | "estes"
+            | "estas"
+            | "estos"
+            | "ese"
+            | "esa"
+            | "esos"
+            | "esas"
+            | "esse"
+            | "essa"
+            | "esses"
+            | "essas"
+            | "aquel"
+            | "aquella"
+            | "aquellos"
+            | "aquellas"
+            | "aquele"
+            | "aquela"
+            | "aqueles"
+            | "aquelas"
+    )
+}
+
+fn is_conjunction(token: &str) -> bool {
+    matches!(token, "e" | "y" | "ou" | "o" | "mas" | "pero")
+}
+
 fn is_nominative_only_pronoun(language: Language, token: &str) -> bool {
     match language {
         Language::PortuguesePt => matches!(token, "eu" | "tu"),
         Language::SpanishEs => matches!(token, "yo" | "tú"),
     }
+}
+
+fn is_subject_pronoun(language: Language, token: &str) -> bool {
+    match language {
+        Language::PortuguesePt => matches!(
+            token,
+            "eu" | "tu" | "ele" | "ela" | "você" | "nós" | "eles" | "elas" | "vocês"
+        ),
+        Language::SpanishEs => matches!(
+            token,
+            "yo" | "tú"
+                | "él"
+                | "ella"
+                | "usted"
+                | "nosotros"
+                | "nosotras"
+                | "ellos"
+                | "ellas"
+                | "ustedes"
+        ),
+    }
+}
+
+/// Consumes a clock-time prepositional phrase (`a las ocho`, `a la una`,
+/// `às oito`, `à uma`, plus optional `horas`, `en punto` / `em ponto`, or
+/// `y media` / `e meia` / `menos cuarto`) and returns the index immediately
+/// following the time expression.
+fn consume_clock_time_pp(tokens: &[String], start: usize, language: Language) -> Option<usize> {
+    let mut i = match language {
+        Language::SpanishEs => {
+            if tokens.get(start).map(String::as_str) == Some("a")
+                && matches!(
+                    tokens.get(start + 1).map(String::as_str),
+                    Some("la" | "las")
+                )
+                && tokens
+                    .get(start + 2)
+                    .is_some_and(|h| is_clock_hour(h.as_str()))
+            {
+                start + 3
+            } else {
+                return None;
+            }
+        },
+        Language::PortuguesePt => {
+            if matches!(tokens.get(start).map(String::as_str), Some("à" | "às"))
+                && tokens
+                    .get(start + 1)
+                    .is_some_and(|h| is_clock_hour(h.as_str()))
+            {
+                start + 2
+            } else {
+                return None;
+            }
+        },
+    };
+
+    if tokens.get(i).map(String::as_str) == Some("horas") {
+        i += 1;
+    } else if matches!(
+        (
+            tokens.get(i).map(String::as_str),
+            tokens.get(i + 1).map(String::as_str)
+        ),
+        (Some("en"), Some("punto")) | (Some("em"), Some("ponto"))
+    ) {
+        i += 2;
+    } else if matches!(
+        (
+            tokens.get(i).map(String::as_str),
+            tokens.get(i + 1).map(String::as_str),
+            tokens.get(i + 2).map(String::as_str),
+        ),
+        (Some("e"), Some("um"), Some("quarto"))
+    ) {
+        i += 3;
+    } else if matches!(tokens.get(i).map(String::as_str), Some("y" | "e" | "menos"))
+        && matches!(
+            tokens.get(i + 1).map(String::as_str),
+            Some(
+                "media"
+                    | "meia"
+                    | "cuarto"
+                    | "quarto"
+                    | "cinco"
+                    | "diez"
+                    | "dez"
+                    | "quince"
+                    | "quinze"
+                    | "veinte"
+                    | "vinte"
+                    | "veinticinco"
+            )
+        )
+    {
+        i += 2;
+    }
+
+    Some(i)
+}
+
+/// Consumes a prepositional phrase beginning at `tokens[start]` without
+/// swallowing a following clause subject (such as `ella` in `a las ocho ella`).
+fn consume_prepositional_phrase(tokens: &[String], start: usize, language: Language) -> usize {
+    if let Some(after_time) = consume_clock_time_pp(tokens, start, language) {
+        return after_time;
+    }
+
+    let mut i = start + 1;
+    let mut had_modifier = false;
+    while i < tokens.len() && is_pp_modifier(tokens[i].as_str()) {
+        i += 1;
+        had_modifier = true;
+    }
+
+    // Handle a plural cardinal numeral quantifying a PP noun (for example, `durante dos horas`),
+    // only consuming a following plural noun (ending in `-s`) and never a subject pronoun,
+    // determiner, preposition, or singular proper name (for example, `antes de las ocho María`).
+    if i < tokens.len() && is_plural_cardinal(tokens[i].as_str()) {
+        i += 1;
+        if let Some(head) = tokens.get(i) {
+            let next = tokens.get(i + 1).map(String::as_str);
+            if head.ends_with('s')
+                && !is_subject_pronoun(language, head.as_str())
+                && !is_determiner(head.as_str())
+                && !is_preposition(language, head.as_str(), next)
+                && !is_conjunction(head.as_str())
+            {
+                i += 1;
+            }
+        }
+        return i;
+    }
+
+    if let Some(head) = tokens.get(i) {
+        let head_str = head.as_str();
+        let next = tokens.get(i + 1).map(String::as_str);
+        let blocked_pronoun = if had_modifier {
+            is_subject_pronoun(language, head_str)
+        } else {
+            is_nominative_only_pronoun(language, head_str)
+        };
+        if !blocked_pronoun && !is_preposition(language, head_str, next) {
+            i += 1;
+            // Honorific titles inside a PP (`com o senhor João`) may be followed by a proper name,
+            // but must never swallow a following subject pronoun, determiner, or preposition.
+            if is_honorific_title(head_str)
+                && let Some(name) = tokens.get(i)
+            {
+                let after_name = tokens.get(i + 1).map(String::as_str);
+                if !is_subject_pronoun(language, name.as_str())
+                    && !is_determiner(name.as_str())
+                    && !is_preposition(language, name.as_str(), after_name)
+                    && !is_conjunction(name.as_str())
+                {
+                    i += 1;
+                }
+            }
+        }
+    }
+
+    i
 }
 
 /// Returns tokens from `text` that are not governed by a preposition and are
@@ -1414,13 +1670,7 @@ fn extract_non_prepositional_tokens(text: &str, language: Language) -> Vec<Strin
         let tok = tokens[i].as_str();
         let next = tokens.get(i + 1).map(String::as_str);
         if is_preposition(language, tok, next) {
-            i += 1;
-            while i < tokens.len() && is_pp_modifier(tokens[i].as_str()) {
-                i += 1;
-            }
-            if i < tokens.len() && !is_nominative_only_pronoun(language, tokens[i].as_str()) {
-                i += 1;
-            }
+            i = consume_prepositional_phrase(&tokens, i, language);
             continue;
         }
         // `todos os dias` / `todos los días` uses `todos` as a determiner, not the 3pl subject pronoun.
@@ -2086,6 +2336,83 @@ mod tests {
             answer_override: None,
         };
         assert!(v.verify_one(&existential_es).is_ok());
+
+        // Clock-time prepositional phrases (`a las ocho`, `a la una`, `às oito`, `às oito e meia`)
+        // must stop at the end of the time expression and preserve the following subject.
+        let es_clock_pronoun = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("hablar").unwrap(),
+            tense: TenseMood::EsPresenteIndicativo,
+            person: PersonNumber::ThirdSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos los días a las ocho ella ".into(),
+            sentence_after: " español.".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&es_clock_pronoun).is_ok());
+
+        let es_clock_noun = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("abrir").unwrap(),
+            tense: TenseMood::EsPresenteIndicativo,
+            person: PersonNumber::ThirdSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos los días a las ocho la tienda ".into(),
+            sentence_after: " sus puertas.".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&es_clock_noun).is_ok());
+
+        let es_clock_one = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("comer").unwrap(),
+            tense: TenseMood::EsPresenteIndicativo,
+            person: PersonNumber::FirstSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos los días a la una yo ".into(),
+            sentence_after: " en casa.".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&es_clock_one).is_ok());
+
+        let pt_clock_pronoun = ContextQuestionSpec {
+            language: Language::PortuguesePt,
+            infinitive: Infinitive::new("trabalhar").unwrap(),
+            tense: TenseMood::PtPresenteIndicativo,
+            person: PersonNumber::ThirdSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos os dias às oito e meia ela ".into(),
+            sentence_after: " em casa.".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&pt_clock_pronoun).is_ok());
+
+        // Prepositional phrase with a cardinal numeral (`durante dos horas`) must still preserve
+        // the following subject.
+        let es_duration_pronoun = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("estudiar").unwrap(),
+            tense: TenseMood::EsPreteritoIndefinido,
+            person: PersonNumber::ThirdSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Ayer durante dos horas ella ".into(),
+            sentence_after: " en casa.".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&es_duration_pronoun).is_ok());
+
+        // `antes de las ocho María` must not swallow the singular proper-name subject `María`.
+        let es_before_eight_name = ContextQuestionSpec {
+            language: Language::SpanishEs,
+            infinitive: Infinitive::new("trabajar").unwrap(),
+            tense: TenseMood::EsPresenteIndicativo,
+            person: PersonNumber::ThirdSingular,
+            cefr_level: CefrLevel::A1,
+            sentence_before: "Todos los días antes de las ocho María ".into(),
+            sentence_after: " en casa.".into(),
+            answer_override: None,
+        };
+        assert!(v.verify_one(&es_before_eight_name).is_ok());
     }
 
     #[test]
